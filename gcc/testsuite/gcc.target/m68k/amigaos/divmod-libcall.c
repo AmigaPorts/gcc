@@ -2,10 +2,9 @@
    returns both, signed or unsigned.  From the 68020 on, divsl.l and
    divul.l give both.
 
-   A constant divisor still makes two calls: the divmod transform leaves
-   it to a multiply by the reciprocal, which the 68000 lacks.  That is
-   today's behaviour, not the goal; udivmod10 checks it so that a change
-   shows.  */
+   A constant divisor makes no call: the divmod transform leaves it to a
+   multiply by the reciprocal, four mulu.w on the 68000, and the remainder
+   reuses the quotient.  */
 
 /* { dg-do compile } */
 /* { dg-skip-if "the 68000 has no -fbaserel32" { *-*-* } { "-fbaserel32" "-resident32" } { "" } } */
@@ -34,6 +33,5 @@ udivmod10 (unsigned long a, unsigned long *r)
 
 /* { dg-final { scan-assembler-times "___amigaos_udivmodsi4" 1 } } */
 /* { dg-final { scan-assembler-times "___amigaos_divmodsi4" 1 } } */
-/* { dg-final { scan-assembler-times "___udivsi3" 1 } } */
-/* { dg-final { scan-assembler-times "___umodsi3" 1 } } */
-/* { dg-final { scan-assembler-not "___divsi3|___modsi3" } } */
+/* { dg-final { scan-assembler-not "___u?divsi3|___u?modsi3" } } */
+/* { dg-final { scan-assembler-times "mulu\\.w" 4 } } */
