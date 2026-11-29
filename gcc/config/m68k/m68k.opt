@@ -114,6 +114,28 @@ mc68020
 Target RejectNegative Alias(mcpu=, 68020)
 Generate code for a 68020.
 
+mbranch-layout=
+Target RejectNegative Joined Enum(m68k_branch_layout) Var(m68k_branch_layout_option) Init(M68K_BRANCH_LAYOUT_DEFAULT)
+Shape conditional branches for the static branch prediction of a translator: default (do nothing) or emu68.
+
+Enum
+Name(m68k_branch_layout) Type(enum m68k_branch_layout)
+Known branch layouts (for use with the -mbranch-layout= option):
+
+EnumValue
+Enum(m68k_branch_layout) String(default) Value(M68K_BRANCH_LAYOUT_DEFAULT)
+
+EnumValue
+Enum(m68k_branch_layout) String(emu68) Value(M68K_BRANCH_LAYOUT_EMU68)
+
+mbranch-layout-range=
+Target RejectNegative Joined UInteger Var(m68k_branch_layout_range) Init(128)
+With -mbranch-layout=emu68, the distance in bytes below which the translator takes a backward conditional branch for taken.
+
+mbranch-layout-probability=
+Target RejectNegative Joined UInteger Var(m68k_branch_layout_probability) Init(60) IntegerRange(50, 100)
+With -mbranch-layout=emu68, the probability in percent from which a branch counts as likely taken, or as likely not taken.
+
 mcfv4e
 Target RejectNegative Alias(mcpu=, 547x)
 Generate code for a ColdFire v4e.

@@ -1203,7 +1203,9 @@ Objective-C and Objective-C++ Dialects}.
 -mhard-float  -m68881  -msoft-float  -mpcrel
 -malign-int  -mstrict-align  -msep-data
 -mshared-library-id=@var{n}  -mid-shared-library
--mxgot  -mxtls  -mlong-jump-table-offsets}
+-mxgot  -mxtls  -mlong-jump-table-offsets
+-mbranch-layout=@var{translator}  -mbranch-layout-range=@var{bytes}
+-mbranch-layout-probability=@var{percent}}
 
 @emph{MCore Options} (@ref{MCore Options})
 @gccoptlist{-mhardlit  -mdiv  -mrelax-immediates
@@ -28726,6 +28728,48 @@ may be inadequate for some programs.
 @item -mlong-jump-table-offsets
 Use 32-bit offsets in @code{switch} tables.  The default is to use
 16-bit offsets.
+
+@opindex mbranch-layout
+@item -mbranch-layout=@var{translator}
+Shape conditional branches for the static branch prediction of a
+translator that executes the code.  The values of @var{translator} are
+@samp{default}, which changes nothing and is the default, and
+@samp{emu68}.
+
+The Emu68 just-in-time translator translates a conditional branch in one
+direction: a @code{Bcc} that goes backward by less than a fixed distance
+as taken, a @code{Bcc} that goes forward or farther backward as not taken,
+an @code{FBcc} that goes backward as taken, and @code{DBcc} as taken.
+The other direction leaves the translated unit and is slow.  An
+unconditional branch costs nothing.
+
+With @option{-mbranch-layout=emu68}, GCC looks at the conditional
+branches after it has ordered the blocks of a function.  It replaces a
+branch that is likely taken, but that the translator takes for not taken,
+with the inverse branch around an unconditional jump.  It lets a backward
+branch that is unlikely taken jump forward to an unconditional jump that
+it adds after the function.  The other branches, and functions that are
+optimized for size, do not change.  GCC uses its own estimate of the
+branch probabilities; @code{__builtin_expect} and @option{-fprofile-use}
+make it better.
+
+The code is larger by about 1%, and each changed branch executes one more
+jump on a real processor.
+
+@opindex mbranch-layout-range
+@item -mbranch-layout-range=@var{bytes}
+With @option{-mbranch-layout=emu68}, the distance below which the
+translator takes a backward @code{Bcc} for taken.  The default is 128,
+which is correct for Emu68 versions with a range of 128 and of 256 bytes.
+GCC does not know the size of m68k instructions and uses an upper bound
+for the distance.
+
+@opindex mbranch-layout-probability
+@item -mbranch-layout-probability=@var{percent}
+With @option{-mbranch-layout=emu68}, a branch is likely taken when its
+probability is at least @var{percent}, and unlikely taken when its
+probability is at most 100 minus @var{percent}.  Other branches do not
+change.  The default is 60.
 
 @end table
 

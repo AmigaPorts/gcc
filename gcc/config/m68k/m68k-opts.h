@@ -41,4 +41,11 @@ enum target_device
   unk_device
 };
 
+/* The translators that -mbranch-layout= can shape branches for.  */
+enum m68k_branch_layout
+{
+  M68K_BRANCH_LAYOUT_DEFAULT,
+  M68K_BRANCH_LAYOUT_EMU68
+};
+
 #endif

@@ -466,6 +466,10 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
 #undef TARGET_ASM_FINAL_POSTSCAN_INSN
 #define TARGET_ASM_FINAL_POSTSCAN_INSN m68k_asm_final_postscan_insn
 
+static void m68k_reorg (void);
+#undef TARGET_MACHINE_DEPENDENT_REORG
+#define TARGET_MACHINE_DEPENDENT_REORG m68k_reorg
+
 #if defined(TARGET_AMIGAOS)
 #include "amigaos.h"
 #endif
@@ -8500,4 +8504,520 @@ m68k_adjust_for_autoinc (rtx src, rtx dst, int delta)
       || !reg_mentioned_p (XEXP (a, 0), XEXP (src, 0)))
     return src;
   return replace_equiv_address_nv (src, plus_constant (Pmode, XEXP (src, 0), delta));
+}
+
+/* Branch layout for a translator with static branch prediction
+   (-mbranch-layout=emu68).
+
+   The Emu68 JIT translates a conditional branch once, in one direction.
+   Bcc is translated as taken when it goes backward by less than a fixed
+   distance (128 bytes; 256 in later versions), and as not taken
+   otherwise.  FBcc is translated as taken when it goes backward.  DBcc is
+   translated as taken.  The other direction leaves the translation unit,
+   which costs many times more than the branch.  An unconditional branch
+   is followed by the translator and costs nothing.
+
+   So after block reordering, when the final order of the insns is known:
+
+   - a conditional branch that is likely taken, but that the translator
+     takes for not taken, becomes the inverse branch around an
+     unconditional jump;
+
+   - a conditional branch that goes backward and is unlikely taken jumps
+     to an unconditional jump at the end of the function instead, so that
+     it is a forward branch.
+
+   The m68k port has no insn lengths.  The distance of a backward branch
+   is an upper bound, so a loop that is taken for too long gets the jump
+   it did not need, and never the other way round.  */
+
+/* Return an upper bound for the size in bytes of the extension words of
+   the address ADDR of a MODE memory reference.  */
+
+static int
+m68k_address_max_size (machine_mode mode, rtx addr)
+{
+  struct m68k_address a;
+
+  if (!m68k_decompose_address (mode, addr, true, &a))
+    return 10;
+
+  bool short_offset_p
+    = a.offset && CONST_INT_P (a.offset)
+      && IN_RANGE (INTVAL (a.offset), -0x8000, 0x7fff);
+
+  if (a.index)
+    {
+      /* The brief format has an 8-bit displacement.  The full format has
+	 a base displacement of up to 32 bits.  */
+      if (!a.offset
+	  || (a.base && CONST_INT_P (a.offset)
+	      && IN_RANGE (INTVAL (a.offset), -0x80, 0x7f))
+	  || m68k_jump_table_ref_p (a.offset))
+	return 2;
+      return 6;
+    }
+  if (!a.offset)
+    return 0;
+  if (a.base)
+    return short_offset_p ? 2 : 6;
+  return short_offset_p ? 2 : 4;
+}
+
+/* Return an upper bound for the size in bytes of the extension words of
+   the operand OP of mode MODE.  */
+
+static int
+m68k_operand_max_size (rtx op, machine_mode mode)
+{
+  struct m68k_address a;
+
+  if (GET_CODE (op) == SUBREG)
+    op = SUBREG_REG (op);
+  if (MEM_P (op))
+    {
+      int size = m68k_address_max_size (GET_MODE (op), XEXP (op, 0));
+      /* The second long word of (An) is at (4,An).  */
+      if (GET_MODE_SIZE (GET_MODE (op)) > 4)
+	size = MAX (size, 2);
+      return size;
+    }
+  if (CONST_INT_P (op))
+    {
+      /* A move of zero is clr or moveq.  A comparison with zero is tst,
+	 or cmp.w for an address register.  The 68000 does not clear
+	 volatile memory with clr, which reads before it writes.  */
+      if (op == const0_rtx && (TARGET_68010 || TARGET_COLDFIRE))
+	return 2;
+      int size = mode == VOIDmode ? 4 : GET_MODE_SIZE (mode);
+      return MAX (size, 2);
+    }
+  if (CONST_DOUBLE_P (op))
+    return MAX ((int) GET_MODE_SIZE (GET_MODE (op)), 4);
+  if (CONSTANT_P (op))
+    return 4;
+  /* The address of lea and pea.  */
+  if (GET_CODE (op) == PLUS
+      && m68k_decompose_address (QImode, op, true, &a))
+    return m68k_address_max_size (QImode, op);
+  return 0;
+}
+
+/* Return an upper bound for the size in bytes of the code of INSN.  */
+
+static int
+m68k_insn_max_size (rtx_insn *insn)
+{
+  if (JUMP_TABLE_DATA_P (insn))
+    {
+      rtx_jump_table_data *table = as_a <rtx_jump_table_data *> (insn);
+      return (GET_NUM_ELEM (table->get_labels ())
+	      * GET_MODE_SIZE (table->get_data_mode ()));
+    }
+  if (!NONDEBUG_INSN_P (insn))
+    return 0;
+
+  rtx pat = PATTERN (insn);
+  if (GET_CODE (pat) == USE || GET_CODE (pat) == CLOBBER)
+    return 0;
+  if (GET_CODE (pat) == ASM_INPUT)
+    return 10 * asm_str_count (XSTR (pat, 0));
+  if (asm_noperands (pat) >= 0)
+    return 10 * asm_str_count (decode_asm_operands (pat, NULL, NULL, NULL,
+						     NULL, NULL));
+  if (recog_memoized (insn) < 0)
+    return 16;
+
+  extract_insn (insn);
+
+  /* The operation word, and the extension words of the operands.  An
+     operand of more than four bytes needs one instruction for each long
+     word.  */
+  int size = 2;
+  int parts = 1;
+  bool fp_p = false;
+  bool addr_reg_p = false;
+  for (int i = 0; i < recog_data.n_operands; i++)
+    {
+      rtx op = recog_data.operand[i];
+      if (REG_P (op) && ADDRESS_REG_P (op))
+	addr_reg_p = true;
+      machine_mode mode = recog_data.operand_mode[i];
+      if (mode == VOIDmode)
+	mode = GET_MODE (op);
+      size += m68k_operand_max_size (op, mode);
+      if (mode != VOIDmode && mode != BLKmode)
+	{
+	  parts = MAX (parts, (int) (GET_MODE_SIZE (mode) + 3) / 4);
+	  if (FLOAT_MODE_P (mode) && TARGET_HARD_FLOAT)
+	    fp_p = true;
+	}
+    }
+
+  /* The command word of a floating point instruction.  A move between
+     an address register and a floating point register goes through the
+     stack.  */
+  if (fp_p)
+    size += addr_reg_p ? 4 : 2;
+
+  /* Operations with an extension word (multiplication and division to a
+     long word, bit fields), or that can need a second instruction
+     (extensions, shifts by more than 8, scc with a negation).  */
+  rtx set = single_set (insn);
+  if (!set)
+    size += 4;
+  else
+    {
+      rtx src = SET_SRC (set);
+      rtx dest = SET_DEST (set);
+      if (GET_CODE (dest) == SUBREG)
+	dest = SUBREG_REG (dest);
+      if (!REG_P (dest) && !MEM_P (dest) && dest != pc_rtx)
+	size += 2;
+      /* A constant that is part of the pattern, such as the zero of
+	 "lea 0.w,%0", is not an operand.  */
+      if (CONSTANT_P (src))
+	{
+	  int i;
+	  for (i = 0; i < recog_data.n_operands; i++)
+	    if (rtx_equal_p (src, recog_data.operand[i]))
+	      break;
+	  if (i == recog_data.n_operands)
+	    size += m68k_operand_max_size (src, GET_MODE (dest));
+	}
+      /* addq and subq have no extension word, nor has moveq to a data
+	 register.  The operand loop counted one.  */
+      rtx quick = NULL_RTX;
+      if (GET_MODE_SIZE (GET_MODE (dest)) > 4)
+	;
+      else if (GET_CODE (src) == PLUS
+	  && CONST_INT_P (XEXP (src, 1))
+	  && XEXP (src, 1) != const0_rtx
+	  && IN_RANGE (INTVAL (XEXP (src, 1)), -8, 8)
+	  && rtx_equal_p (XEXP (src, 0), SET_DEST (set)))
+	quick = XEXP (src, 1);
+      else if (CONST_INT_P (src)
+	       && src != const0_rtx
+	       && IN_RANGE (INTVAL (src), -0x80, 0x7f)
+	       && REG_P (dest)
+	       && DATA_REG_P (dest)
+	       && GET_MODE (dest) == SImode)
+	quick = src;
+      if (quick)
+	for (int i = 0; i < recog_data.n_operands; i++)
+	  if (recog_data.operand[i] == quick)
+	    {
+	      size -= m68k_operand_max_size (quick, GET_MODE (dest));
+	      break;
+	    }
+      switch (GET_CODE (src))
+	{
+	case PLUS:
+	  /* A sum of registers to an address register can be lea with an
+	     index.  */
+	  if (REG_P (dest)
+	      && ADDRESS_REG_P (dest)
+	      && !CONSTANT_P (XEXP (src, 1)))
+	    size += 2;
+	  break;
+
+	case MINUS:
+	case AND:
+	case IOR:
+	case XOR:
+	case NEG:
+	case NOT:
+	case CALL:
+	case IF_THEN_ELSE:
+	  break;
+
+	case ASHIFT:
+	case ASHIFTRT:
+	case LSHIFTRT:
+	case ROTATE:
+	case ROTATERT:
+	  size += 2;
+	  break;
+
+	default:
+	  if (!OBJECT_P (src) && GET_CODE (src) != SUBREG)
+	    size += 4;
+	  break;
+	}
+    }
+
+  size *= parts;
+
+  /* Arithmetic on two long words in memory, or with an address register,
+     copies a half to a data register for addx or subx and back.  */
+  if (parts > 1 && set && !OBJECT_P (SET_SRC (set))
+      && GET_CODE (SET_SRC (set)) != SUBREG)
+    size += 8;
+
+  /* The product of two long words to two long words without mulu.l is a
+     sequence of about 30 instructions.  */
+  subrtx_iterator::array_type array;
+  FOR_EACH_SUBRTX (iter, array, pat, NONCONST)
+    if (GET_CODE (*iter) == MULT && GET_MODE_SIZE (GET_MODE (*iter)) > 4)
+      {
+	size += 80;
+	break;
+      }
+
+  if (JUMP_P (insn))
+    {
+      if (any_uncondjump_p (insn) || ANY_RETURN_P (pat))
+	size = 4;
+      else if (!any_condjump_p (insn))
+	/* A tablejump.  */
+	size += 4;
+      else
+	/* The compare is counted above.  A decrement and branch can be
+	   dbra with a correction of the high word; a comparison of two
+	   long words has a second branch.  */
+	size += (onlyjump_p (insn) && parts == 1) ? 4 : 12;
+    }
+  return size;
+}
+
+/* Return true if the conditional jump INSN is output as FBcc.  */
+
+static bool
+m68k_fp_condjump_p (rtx_insn *insn)
+{
+  rtx cond = XEXP (SET_SRC (pc_set (insn)), 0);
+
+  return (TARGET_HARD_FLOAT
+	  && COMPARISON_P (cond)
+	  && FLOAT_MODE_P (GET_MODE (XEXP (cond, 0))));
+}
+
+/* Return true if INSN ends with a branch to a label for which the
+   assembler uses a byte displacement when the label is near.
+   m68k_insn_max_size counts a word displacement.  */
+
+static bool
+m68k_short_branch_p (rtx_insn *insn)
+{
+  if (!JUMP_P (insn) || !JUMP_LABEL (insn) || !LABEL_P (JUMP_LABEL (insn)))
+    return false;
+  if (any_uncondjump_p (insn))
+    return true;
+  if (!any_condjump_p (insn) || !onlyjump_p (insn))
+    return false;
+  rtx cond = XEXP (SET_SRC (pc_set (insn)), 0);
+  return (COMPARISON_P (cond)
+	  && !m68k_fp_condjump_p (insn)
+	  && GET_MODE_SIZE (GET_MODE (XEXP (cond, 0))) <= 4);
+}
+
+/* Fill ADDR with an upper bound for the offset of each insn from the
+   start of the function, SIZE with an upper bound for its size and POS
+   with its position in the insn stream.  All are indexed by INSN_UID.  */
+
+static void
+m68k_branch_layout_addresses (vec<int> &addr, vec<int> &size, vec<int> &pos)
+{
+  int max_uid = get_max_uid ();
+  int n = 0;
+  bool changed;
+
+  addr.truncate (0);
+  size.truncate (0);
+  pos.truncate (0);
+  addr.safe_grow_cleared (max_uid, true);
+  size.safe_grow_cleared (max_uid, true);
+  pos.safe_grow_cleared (max_uid, true);
+
+  /* The insns whose branch can still become short.  */
+  auto_sbitmap relax (max_uid);
+  bitmap_clear (relax);
+
+  for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+    {
+      pos[INSN_UID (insn)] = n++;
+      size[INSN_UID (insn)] = m68k_insn_max_size (insn);
+      if (m68k_short_branch_p (insn))
+	bitmap_set_bit (relax, INSN_UID (insn));
+    }
+
+  /* A branch that is near with these bounds is near in the object code,
+     and the assembler makes it short.  That brings other branches
+     nearer.  */
+  do
+    {
+      int offset = 0;
+      for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+	{
+	  if (LABEL_P (insn))
+	    offset += (1 << label_to_alignment (insn).levels[0].log) - 1;
+	  addr[INSN_UID (insn)] = offset;
+	  offset += size[INSN_UID (insn)];
+	}
+
+      changed = false;
+      for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+	if (bitmap_bit_p (relax, INSN_UID (insn)))
+	  {
+	    int label = INSN_UID (JUMP_LABEL (insn));
+	    int end = addr[INSN_UID (insn)] + size[INSN_UID (insn)];
+	    int distance = (pos[label] < pos[INSN_UID (insn)]
+			    ? end - addr[label] : addr[label] - end);
+	    /* A byte displacement reaches from 126 bytes before the end
+	       of the branch to 128 bytes after it.  */
+	    if (distance <= 126)
+	      {
+		size[INSN_UID (insn)] -= 2;
+		bitmap_clear_bit (relax, INSN_UID (insn));
+		changed = true;
+	      }
+	  }
+    }
+  while (changed);
+
+  if (dump_file && (dump_flags & TDF_DETAILS))
+    for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+      if (LABEL_P (insn))
+	fprintf (dump_file, "Label %d (L%d) at most %d\n", INSN_UID (insn),
+		 CODE_LABEL_NUMBER (insn), addr[INSN_UID (insn)]);
+}
+
+/* Return the barrier that ends the function, after which more code can
+   be placed, or NULL if the function does not end with one.  */
+
+static rtx_insn *
+m68k_branch_layout_end (void)
+{
+  rtx_insn *last = get_last_insn ();
+
+  if (crtl->has_bb_partition)
+    return NULL;
+  while (last && NOTE_P (last))
+    last = PREV_INSN (last);
+  return last && BARRIER_P (last) ? last : NULL;
+}
+
+/* Implement -mbranch-layout=emu68: see the comment above.  */
+
+static void
+m68k_emu68_branch_layout (void)
+{
+  auto_vec<int> addr;
+  auto_vec<int> size;
+  auto_vec<int> pos;
+  int likely = m68k_branch_layout_probability * (REG_BR_PROB_BASE / 100);
+  int unlikely = REG_BR_PROB_BASE - likely;
+  int n_inverted = 0;
+  int n_moved = 0;
+  bool changed;
+
+  do
+    {
+      changed = false;
+      m68k_branch_layout_addresses (addr, size, pos);
+      /* Insns that this loop emits have no address: stop before them.  */
+      int max_uid = get_max_uid ();
+
+      for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+	{
+	  if (!JUMP_P (insn)
+	      || INSN_UID (insn) >= max_uid
+	      || !any_condjump_p (insn)
+	      || !onlyjump_p (insn)
+	      || CROSSING_JUMP_P (insn))
+	    continue;
+
+	  rtx label = JUMP_LABEL (insn);
+	  if (!label || !LABEL_P (label) || INSN_UID (label) >= max_uid)
+	    continue;
+
+	  rtx note = find_reg_note (insn, REG_BR_PROB, NULL_RTX);
+	  if (!note)
+	    continue;
+	  profile_probability prob
+	    = profile_probability::from_reg_br_prob_note (XINT (note, 0));
+	  if (!prob.initialized_p ())
+	    continue;
+	  int taken = prob.to_reg_br_prob_base ();
+
+	  bool backward_p = pos[INSN_UID (label)] < pos[INSN_UID (insn)];
+	  /* The translator measures from the end of the branch.  */
+	  int distance = (addr[INSN_UID (insn)] + size[INSN_UID (insn)]
+			  - addr[INSN_UID (label)]);
+	  bool fp_p = m68k_fp_condjump_p (insn);
+	  bool predicted_p
+	    = backward_p && (fp_p || distance < m68k_branch_layout_range);
+	  rtx_jump_insn *jump = as_a <rtx_jump_insn *> (insn);
+
+	  if (taken >= likely && !predicted_p)
+	    {
+	      /* jcc LABEL  ->  jNcc 1f; jra LABEL; 1:  */
+	      rtx_code_label *over = gen_label_rtx ();
+	      ++LABEL_NUSES (label);
+	      if (!invert_jump (jump, over, 0))
+		{
+		  --LABEL_NUSES (label);
+		  continue;
+		}
+	      rtx_insn *jra = emit_jump_insn_after (targetm.gen_jump (label),
+						    insn);
+	      JUMP_LABEL (jra) = label;
+	      emit_label_after (over, emit_barrier_after (jra));
+	      if (dump_file)
+		fprintf (dump_file,
+			 "Branch %d to %d, %s %d, taken %d%%: inverted"
+			 " around jump %d\n", INSN_UID (insn),
+			 INSN_UID (label),
+			 backward_p ? "backward at most" : "forward",
+			 backward_p ? distance : 0,
+			 taken * 100 / REG_BR_PROB_BASE, INSN_UID (jra));
+	      n_inverted++;
+	      changed = true;
+	    }
+	  else if (taken <= unlikely && backward_p)
+	    {
+	      /* jcc LABEL  ->  jcc 1f ... 1: jra LABEL  after the last
+		 insn of the function.  */
+	      rtx_insn *end = m68k_branch_layout_end ();
+	      if (!end)
+		continue;
+	      rtx_code_label *stub = gen_label_rtx ();
+	      ++LABEL_NUSES (label);
+	      if (!redirect_jump (jump, stub, 0))
+		{
+		  --LABEL_NUSES (label);
+		  continue;
+		}
+	      emit_label_after (stub, end);
+	      rtx_insn *jra = emit_jump_insn_after (targetm.gen_jump (label),
+						    stub);
+	      INSN_LOCATION (jra) = INSN_LOCATION (insn);
+	      JUMP_LABEL (jra) = label;
+	      emit_barrier_after (jra);
+	      if (dump_file)
+		fprintf (dump_file,
+			 "Branch %d to %d, backward, taken %d%%: redirected"
+			 " to jump %d\n", INSN_UID (insn), INSN_UID (label),
+			 taken * 100 / REG_BR_PROB_BASE, INSN_UID (jra));
+	      n_moved++;
+	      changed = true;
+	    }
+	}
+    }
+  while (changed);
+
+  if (dump_file)
+    fprintf (dump_file, "Branch layout: %d inverted, %d redirected\n",
+	     n_inverted, n_moved);
+}
+
+/* Implement TARGET_MACHINE_DEPENDENT_REORG.  */
+
+static void
+m68k_reorg (void)
+{
+  if (m68k_branch_layout_option == M68K_BRANCH_LAYOUT_EMU68
+      && optimize
+      && !optimize_function_for_size_p (cfun))
+    m68k_emu68_branch_layout ();
 }
