@@ -66,6 +66,15 @@ UrlSuffix(gcc/M680x0-Options.html#index-mc68000)
 mc68020
 UrlSuffix(gcc/M680x0-Options.html#index-mc68020)
 
+mbranch-layout=
+UrlSuffix(gcc/M680x0-Options.html#index-mbranch-layout)
+
+mbranch-layout-range=
+UrlSuffix(gcc/M680x0-Options.html#index-mbranch-layout-range)
+
+mbranch-layout-probability=
+UrlSuffix(gcc/M680x0-Options.html#index-mbranch-layout-probability)
+
 mcfv4e
 UrlSuffix(gcc/M680x0-Options.html#index-mcfv4e)
 
