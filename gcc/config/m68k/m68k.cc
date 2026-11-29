@@ -8905,6 +8905,9 @@ m68k_emu68_branch_layout (void)
   auto_vec<int> addr;
   auto_vec<int> size;
   auto_vec<int> pos;
+  /* The branches that have changed.  A branch changes once: with a
+     probability of 50% a branch can be likely in both directions.  */
+  auto_bitmap done;
   int likely = m68k_branch_layout_probability * (REG_BR_PROB_BASE / 100);
   int unlikely = REG_BR_PROB_BASE - likely;
   int n_inverted = 0;
@@ -8924,7 +8927,8 @@ m68k_emu68_branch_layout (void)
 	      || INSN_UID (insn) >= max_uid
 	      || !any_condjump_p (insn)
 	      || !onlyjump_p (insn)
-	      || CROSSING_JUMP_P (insn))
+	      || CROSSING_JUMP_P (insn)
+	      || bitmap_bit_p (done, INSN_UID (insn)))
 	    continue;
 
 	  rtx label = JUMP_LABEL (insn);
@@ -8971,6 +8975,7 @@ m68k_emu68_branch_layout (void)
 			 backward_p ? "backward at most" : "forward",
 			 backward_p ? distance : 0,
 			 taken * 100 / REG_BR_PROB_BASE, INSN_UID (jra));
+	      bitmap_set_bit (done, INSN_UID (insn));
 	      n_inverted++;
 	      changed = true;
 	    }
@@ -8999,6 +9004,7 @@ m68k_emu68_branch_layout (void)
 			 "Branch %d to %d, backward, taken %d%%: redirected"
 			 " to jump %d\n", INSN_UID (insn), INSN_UID (label),
 			 taken * 100 / REG_BR_PROB_BASE, INSN_UID (jra));
+	      bitmap_set_bit (done, INSN_UID (insn));
 	      n_moved++;
 	      changed = true;
 	    }
