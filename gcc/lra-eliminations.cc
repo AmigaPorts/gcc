@@ -70,6 +70,7 @@ along with GCC; see the file COPYING3.	If not see
 #include "lra-int.h"
 #include "cfganal.h"
 #include "common/common-target.h"
+#include "predict.h"
 
 /* This structure is used to record information about hard register
    eliminations.  */
@@ -1349,9 +1350,12 @@ static vec<poly_int64> bb_entry_sp_offset;
 poly_int64
 lra_bb_entry_sp_offset (basic_block bb)
 {
-  if (bb && (unsigned) bb->index < bb_entry_sp_offset.length ())
-    return bb_entry_sp_offset[bb->index];
-  return 0;
+  if (bb_entry_sp_offset.is_empty ())
+    return 0;
+  /* We do not know the offset of a block that did not exist when we
+     set the offsets.  */
+  lra_assert (bb && (unsigned) bb->index < bb_entry_sp_offset.length ());
+  return bb_entry_sp_offset[bb->index];
 }
 
 /* Free the stack pointer offsets of the current function.  */
@@ -1365,25 +1369,37 @@ lra_eliminate_finish (void)
    the stack pointer.  A block can end with arguments on the stack when
    its last insn is a call that can throw, because the insns that pop the
    arguments are then in the next block.  Follow the offset along the
-   fall-through and jump edges.  The DWARF unwinder removes the pushed
-   arguments before it enters a landing pad (REG_ARGS_SIZE), so the
-   offset at the destination of an EH edge is zero.  Return false if the
-   offset at the start of a block is not the same on each path, or if it
-   is not zero at an edge for which we do not know what the stack pointer
-   is at the destination.  */
+   fall-through and jump edges.
+
+   The DWARF unwinder enters a landing pad with the stack pointer that
+   the insn that throws had, plus the size of the arguments that were on
+   the stack there.  That size is the value of the last REG_ARGS_SIZE
+   note before the insn, so follow it along the edges also: ARGS_SIZE has
+   the value of the last note in each block and ARGS_SIZE_P tells if the
+   block has such a note.
+
+   Return false if the offset or the size of the arguments at the start
+   of a block is not the same on each path, if the size of the arguments
+   is not known where an insn can throw, or if the offset is not zero at
+   an edge for which we do not know what the stack pointer is at the
+   destination.  */
 static bool
-propagate_sp_offsets (const vec<poly_int64> &delta)
+propagate_sp_offsets (const vec<poly_int64> &delta,
+		      const vec<poly_int64> &args_size,
+		      const sbitmap args_size_p)
 {
   bool dwarf_eh_p
     = targetm_common.except_unwind_info (&global_options) == UI_DWARF2;
   unsigned int n = last_basic_block_for_fn (cfun);
   auto_sbitmap known (n);
   auto_vec<basic_block, 32> stack;
+  auto_vec<poly_int64> entry_args_size;
   edge e;
   edge_iterator ei;
 
   bitmap_clear (known);
   bb_entry_sp_offset.safe_grow_cleared (n, true);
+  entry_args_size.safe_grow_cleared (n, true);
   FOR_EACH_EDGE (e, ei, ENTRY_BLOCK_PTR_FOR_FN (cfun)->succs)
     if (bitmap_set_bit (known, e->dest->index))
       stack.safe_push (e->dest);
@@ -1391,27 +1407,57 @@ propagate_sp_offsets (const vec<poly_int64> &delta)
     {
       basic_block bb = stack.pop ();
       poly_int64 end = bb_entry_sp_offset[bb->index] + delta[bb->index];
+      poly_int64 end_args_size = (bitmap_bit_p (args_size_p, bb->index)
+				  ? args_size[bb->index]
+				  : entry_args_size[bb->index]);
       FOR_EACH_EDGE (e, ei, bb->succs)
 	{
 	  poly_int64 offset = end;
+	  poly_int64 dest_args_size = end_args_size;
 	  if ((e->flags & EDGE_EH) && dwarf_eh_p)
-	    offset = 0;
+	    {
+	      if (known_eq (end_args_size, HOST_WIDE_INT_MIN))
+		{
+		  if (lra_dump_file != NULL)
+		    fprintf (lra_dump_file,
+			     "  Unknown args size at the end of bb%d\n",
+			     bb->index);
+		  return false;
+		}
+	      offset = end + end_args_size;
+	      dest_args_size = 0;
+	    }
 	  else if ((e->flags & (EDGE_ABNORMAL | EDGE_EH | EDGE_SIBCALL
 				| EDGE_FAKE))
 		   || e->dest == EXIT_BLOCK_PTR_FOR_FN (cfun))
 	    {
 	      if (maybe_ne (end, 0))
-		return false;
+		{
+		  if (lra_dump_file != NULL)
+		    fprintf (lra_dump_file,
+			     "  Non-zero sp offset at edge bb%d->bb%d\n",
+			     bb->index, e->dest->index);
+		  return false;
+		}
 	    }
 	  if (e->dest == EXIT_BLOCK_PTR_FOR_FN (cfun))
 	    continue;
 	  if (bitmap_set_bit (known, e->dest->index))
 	    {
 	      bb_entry_sp_offset[e->dest->index] = offset;
+	      entry_args_size[e->dest->index] = dest_args_size;
 	      stack.safe_push (e->dest);
 	    }
-	  else if (maybe_ne (bb_entry_sp_offset[e->dest->index], offset))
-	    return false;
+	  else if (maybe_ne (bb_entry_sp_offset[e->dest->index], offset)
+		   || maybe_ne (entry_args_size[e->dest->index],
+				dest_args_size))
+	    {
+	      if (lra_dump_file != NULL)
+		fprintf (lra_dump_file,
+			 "  Two sp offsets or args sizes at the start of bb%d\n",
+			 e->dest->index);
+	      return false;
+	    }
 	}
     }
   return true;
@@ -1423,14 +1469,18 @@ static void
 init_elimination (void)
 {
   bool stop_to_sp_elimination_p = false;
+  bool unknown_sp_change_p = false;
   basic_block bb;
   rtx_insn *insn;
   class lra_elim_table *ep;
-  auto_vec<poly_int64> delta;
+  auto_vec<poly_int64> delta, args_size;
+  auto_sbitmap args_size_p (last_basic_block_for_fn (cfun));
 
   init_elim_table ();
   bb_entry_sp_offset.truncate (0);
   delta.safe_grow_cleared (last_basic_block_for_fn (cfun), true);
+  args_size.safe_grow_cleared (last_basic_block_for_fn (cfun), true);
+  bitmap_clear (args_size_p);
   FOR_EACH_BB_FN (bb, cfun)
     {
       curr_sp_change = 0;
@@ -1439,7 +1489,20 @@ init_elimination (void)
 	  {
 	    lra_get_insn_recog_data (insn)->sp_offset = curr_sp_change;
 	    if (NONDEBUG_INSN_P (insn))
-	      mark_not_eliminable (PATTERN (insn), VOIDmode);
+	      {
+		mark_not_eliminable (PATTERN (insn), VOIDmode);
+		rtx note = find_reg_note (insn, REG_ARGS_SIZE, NULL_RTX);
+		if (note != NULL_RTX)
+		  {
+		    args_size[bb->index] = get_args_size (note);
+		    bitmap_set_bit (args_size_p, bb->index);
+		  }
+	      }
+	    /* A call that pops its arguments changes the stack pointer,
+	       and its pattern does not show the change.  */
+	    if (CALL_P (insn)
+		&& find_reg_fusage (insn, CLOBBER, stack_pointer_rtx))
+	      unknown_sp_change_p = true;
 	  }
       delta[bb->index] = curr_sp_change;
       if (maybe_ne (curr_sp_change, 0)
@@ -1448,10 +1511,15 @@ init_elimination (void)
     }
   /* The offset is not zero at the end of a block.  Elimination to the
      stack pointer is still possible if we know the offset at the start
-     of each block.  */
+     of each block.  Without a frame pointer each push and pop needs an
+     entry in the unwind tables, which is larger than the code that sets
+     up the frame pointer, so keep the frame pointer when we optimize
+     for size.  */
   if (stop_to_sp_elimination_p && !frame_pointer_needed)
     {
-      if (propagate_sp_offsets (delta))
+      if (!unknown_sp_change_p
+	  && !optimize_function_for_size_p (cfun)
+	  && propagate_sp_offsets (delta, args_size, args_size_p))
 	stop_to_sp_elimination_p = false;
       else
 	bb_entry_sp_offset.truncate (0);

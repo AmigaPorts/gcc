@@ -80,8 +80,10 @@ rethrow (int doit)
     }
 }
 
-// A loop with a call that can throw in each iteration.
-__attribute__ ((noinline, noclone)) static int
+// A loop with a call that can throw in each iteration.  The function is
+// hot, because a function that is optimized for size keeps the frame
+// pointer.
+__attribute__ ((noinline, noclone, hot)) static int
 loop (int n, int bad)
 {
   volatile int local[2];
