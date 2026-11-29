@@ -8665,7 +8665,20 @@ m68k_insn_max_size (rtx_insn *insn)
      (extensions, shifts by more than 8, scc with a negation).  */
   rtx set = single_set (insn);
   if (!set)
-    size += 4;
+    {
+      size += 4;
+      /* A division that also sets the remainder.  For words that is up
+	 to four instructions: the extension of the dividend, which is
+	 and.l with a long immediate when it is unsigned, the division,
+	 and move.l and swap for the remainder.  */
+      subrtx_iterator::array_type array;
+      FOR_EACH_SUBRTX (iter, array, pat, NONCONST)
+	if (GET_CODE (*iter) == DIV || GET_CODE (*iter) == UDIV)
+	  {
+	    size += 6;
+	    break;
+	  }
+    }
   else
     {
       rtx src = SET_SRC (set);
