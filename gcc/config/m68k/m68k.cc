@@ -2587,6 +2587,39 @@ m68k_asm_final_postscan_insn (FILE *, rtx_insn *insn, rtx [], int)
   return;
 }
 
+/* Output the borrow into the high word of the 32-bit counter OPERANDS[0]
+   after dbra or dbcc on its low word, and the branch to the label
+   OPERANDS[1] that is taken once in 65536 iterations.
+
+   For -mbranch-layout=emu68 that branch goes forward to a jump.  The
+   translator takes a short backward branch for taken, so each end of the
+   loop would leave the translation unit a second time, after dbra.  A
+   function that is optimized for size does not change, as in
+   m68k_reorg.  */
+
+static void
+m68k_output_dbcc_borrow (rtx *operands)
+{
+  if (m68k_branch_layout_option != M68K_BRANCH_LAYOUT_EMU68
+      || optimize_function_for_size_p (cfun))
+    {
+      output_asm_insn ("clr%.w %0\n\tsubq%.l #1,%0\n\tjcc %l1", operands);
+      return;
+    }
+
+  rtx ops[4];
+  ops[0] = operands[0];
+  ops[1] = operands[1];
+  ops[2] = gen_label_rtx ();
+  ops[3] = gen_label_rtx ();
+  output_asm_insn ("clr%.w %0\n\tsubq%.l #1,%0\n\tjcc %l2\n\tjra %l3", ops);
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (ops[2]));
+  output_asm_insn ("jra %l1", ops);
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (ops[3]));
+}
+
 /* Output a dbCC; jCC sequence.  Note we do not handle the
    floating point version of this sequence (Fdbcc).
    OPERANDS are as in the two peepholes.  CODE is the code
@@ -2655,7 +2688,7 @@ output_dbcc_and_branch (rtx *operands, rtx_code code)
   switch (GET_MODE (operands[0]))
     {
       case E_SImode:
-        output_asm_insn ("clr%.w %0\n\tsubq%.l #1,%0\n\tjcc %l1", operands);
+	m68k_output_dbcc_borrow (operands);
         break;
 
       case E_HImode:
@@ -9081,30 +9114,13 @@ m68k_emu68_branch_layout (void)
 
 /* Output a decrement and branch on the 32-bit counter OPERANDS[0] to the
    label OPERANDS[1]: dbra for the low word, then the borrow into the high
-   word and a branch that is taken once in 65536 iterations.
-
-   For -mbranch-layout=emu68 that branch goes forward to a jump.  The
-   translator takes a short backward branch for taken, so each end of the
-   loop would leave the translation unit a second time, after dbra.  */
+   word.  */
 
 const char *
 m68k_output_dbra_si (rtx *operands)
 {
-  if (m68k_branch_layout_option != M68K_BRANCH_LAYOUT_EMU68)
-    return "dbra %0,%l1\n\tclr%.w %0\n\tsubq%.l #1,%0\n\tjcc %l1";
-
-  rtx ops[4];
-  ops[0] = operands[0];
-  ops[1] = operands[1];
-  ops[2] = gen_label_rtx ();
-  ops[3] = gen_label_rtx ();
-  output_asm_insn ("dbra %0,%l1\n\tclr%.w %0\n\tsubq%.l #1,%0\n\tjcc %l2\n\t"
-		   "jra %l3", ops);
-  (*targetm.asm_out.internal_label) (asm_out_file, "L",
-				     CODE_LABEL_NUMBER (ops[2]));
-  output_asm_insn ("jra %l1", ops);
-  (*targetm.asm_out.internal_label) (asm_out_file, "L",
-				     CODE_LABEL_NUMBER (ops[3]));
+  output_asm_insn ("dbra %0,%l1", operands);
+  m68k_output_dbcc_borrow (operands);
   return "";
 }
 
