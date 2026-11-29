@@ -28747,11 +28747,17 @@ With @option{-mbranch-layout=emu68}, GCC looks at the conditional
 branches after it has ordered the blocks of a function.  It replaces a
 branch that is likely taken, but that the translator takes for not taken,
 with the inverse branch around an unconditional jump.  It lets a backward
-branch that is unlikely taken jump forward to an unconditional jump that
-it adds after the function.  The other branches, and functions that are
-optimized for size, do not change.  GCC uses its own estimate of the
-branch probabilities; @code{__builtin_expect} and @option{-fprofile-use}
-make it better.
+branch that is unlikely taken and that is in a loop jump forward to an
+unconditional jump that it adds after the function.  Outside loops, such
+a branch changes only when its probability comes from a profile.  The
+other branches, and functions that are optimized for size, do not change.
+After @code{dbra} on a 32-bit counter, the branch that handles a count of
+more than 65536 also goes forward to a jump.
+
+GCC uses its own estimate of the branch probabilities.  The estimate is
+often wrong for branches that are not the end of a loop, and then the
+result is slower than without the option.  A profile
+(@option{-fprofile-use}) gives the largest gain.
 
 The code is larger by about 1%, and each changed branch executes one more
 jump on a real processor.

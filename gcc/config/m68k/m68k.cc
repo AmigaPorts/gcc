@@ -8523,9 +8523,21 @@ m68k_adjust_for_autoinc (rtx src, rtx dst, int delta)
      takes for not taken, becomes the inverse branch around an
      unconditional jump;
 
-   - a conditional branch that goes backward and is unlikely taken jumps
-     to an unconditional jump at the end of the function instead, so that
-     it is a forward branch.
+   - a conditional branch that goes backward, that is unlikely taken and
+     that is in a loop jumps to an unconditional jump at the end of the
+     function instead, so that it is a forward branch.
+
+   The second change is limited to loops because it is as wrong as the
+   estimate: a branch that changes when it must not leaves the unit each
+   time it is taken.  The estimate that a loop does not end is reliable.
+   The estimates of the other heuristics are not: in measurements they
+   were not better than the rule of the translator, backward is taken.
+   A probability from a profile is used everywhere.
+
+   The second change is made at any distance.  The distance is an upper
+   bound (see below), so a branch that seems to be out of the range can
+   be in it, and FBcc has no range.  For a branch that the translator
+   takes for not taken, the cost is one jump on a path that is unlikely.
 
    The m68k port has no insn lengths.  The distance of a backward branch
    is an upper bound, so a loop that is taken for too long gets the jump
@@ -8786,9 +8798,10 @@ m68k_insn_max_size (rtx_insn *insn)
 	size += 4;
       else
 	/* The compare is counted above.  A decrement and branch can be
-	   dbra with a correction of the high word; a comparison of two
-	   long words has a second branch.  */
-	size += (onlyjump_p (insn) && parts == 1) ? 4 : 12;
+	   dbra with a correction of the high word, and two jumps (see
+	   m68k_output_dbra_si); a comparison of two long words has a
+	   second branch.  */
+	size += (onlyjump_p (insn) && parts == 1) ? 4 : 16;
     }
   return size;
 }
@@ -8910,6 +8923,38 @@ m68k_branch_layout_end (void)
   return last && BARRIER_P (last) ? last : NULL;
 }
 
+/* Return true if INSN is in a loop as the insns are laid out: a later
+   conditional jump that is likely taken goes back to a label at or
+   before INSN.  POS is the position of each insn, LIKELY the probability
+   from which a jump is likely taken.  */
+
+static bool
+m68k_branch_layout_in_loop_p (rtx_insn *insn, const vec<int> &pos,
+			      int likely)
+{
+  int max_uid = pos.length ();
+
+  for (rtx_insn *next = NEXT_INSN (insn); next; next = NEXT_INSN (next))
+    {
+      if (!JUMP_P (next) || !any_condjump_p (next))
+	continue;
+      rtx label = JUMP_LABEL (next);
+      if (!label
+	  || !LABEL_P (label)
+	  || INSN_UID (label) >= max_uid
+	  || pos[INSN_UID (label)] > pos[INSN_UID (insn)])
+	continue;
+      rtx note = find_reg_note (next, REG_BR_PROB, NULL_RTX);
+      if (!note)
+	continue;
+      profile_probability prob
+	= profile_probability::from_reg_br_prob_note (XINT (note, 0));
+      if (prob.initialized_p () && prob.to_reg_br_prob_base () >= likely)
+	return true;
+    }
+  return false;
+}
+
 /* Implement -mbranch-layout=emu68: see the comment above.  */
 
 static void
@@ -8992,7 +9037,10 @@ m68k_emu68_branch_layout (void)
 	      n_inverted++;
 	      changed = true;
 	    }
-	  else if (taken <= unlikely && backward_p)
+	  else if (taken <= unlikely
+		   && backward_p
+		   && (prob.reliable_p ()
+		       || m68k_branch_layout_in_loop_p (insn, pos, likely)))
 	    {
 	      /* jcc LABEL  ->  jcc 1f ... 1: jra LABEL  after the last
 		 insn of the function.  */
@@ -9014,8 +9062,9 @@ m68k_emu68_branch_layout (void)
 	      emit_barrier_after (jra);
 	      if (dump_file)
 		fprintf (dump_file,
-			 "Branch %d to %d, backward, taken %d%%: redirected"
-			 " to jump %d\n", INSN_UID (insn), INSN_UID (label),
+			 "Branch %d to %d, backward at most %d, taken %d%%:"
+			 " redirected to jump %d\n", INSN_UID (insn),
+			 INSN_UID (label), distance,
 			 taken * 100 / REG_BR_PROB_BASE, INSN_UID (jra));
 	      bitmap_set_bit (done, INSN_UID (insn));
 	      n_moved++;
@@ -9028,6 +9077,35 @@ m68k_emu68_branch_layout (void)
   if (dump_file)
     fprintf (dump_file, "Branch layout: %d inverted, %d redirected\n",
 	     n_inverted, n_moved);
+}
+
+/* Output a decrement and branch on the 32-bit counter OPERANDS[0] to the
+   label OPERANDS[1]: dbra for the low word, then the borrow into the high
+   word and a branch that is taken once in 65536 iterations.
+
+   For -mbranch-layout=emu68 that branch goes forward to a jump.  The
+   translator takes a short backward branch for taken, so each end of the
+   loop would leave the translation unit a second time, after dbra.  */
+
+const char *
+m68k_output_dbra_si (rtx *operands)
+{
+  if (m68k_branch_layout_option != M68K_BRANCH_LAYOUT_EMU68)
+    return "dbra %0,%l1\n\tclr%.w %0\n\tsubq%.l #1,%0\n\tjcc %l1";
+
+  rtx ops[4];
+  ops[0] = operands[0];
+  ops[1] = operands[1];
+  ops[2] = gen_label_rtx ();
+  ops[3] = gen_label_rtx ();
+  output_asm_insn ("dbra %0,%l1\n\tclr%.w %0\n\tsubq%.l #1,%0\n\tjcc %l2\n\t"
+		   "jra %l3", ops);
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (ops[2]));
+  output_asm_insn ("jra %l1", ops);
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (ops[3]));
+  return "";
 }
 
 /* Implement TARGET_MACHINE_DEPENDENT_REORG.  */

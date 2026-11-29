@@ -50,6 +50,7 @@ extern const char *output_call (rtx);
 extern const char *output_sibcall (rtx);
 extern void m68k_init_cc ();
 extern void output_dbcc_and_branch (rtx *, rtx_code);
+extern const char *m68k_output_dbra_si (rtx *);
 extern rtx_code m68k_output_compare_di (rtx, rtx, rtx, rtx, rtx_insn *, rtx_code);
 extern rtx_code m68k_output_compare_si (rtx, rtx, rtx_code);
 extern rtx_code m68k_output_compare_hi (rtx, rtx, rtx_code);
