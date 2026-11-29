@@ -988,8 +988,9 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
             }
 
           /* A 32 x 32 -> 64 multiply, the high part of which a division
-             by a constant uses.  The 68060 has no mulu.l with a 64-bit
-             result: it takes four mulu.w and the adds between them.  */
+             by a constant uses.  The 68000, the 68010 and the 68060 have no
+             mulu.l with a 64-bit result: it takes four mulu.w and the adds
+             between them.  */
           if ((GET_CODE (a) == ZERO_EXTEND || GET_CODE (a) == SIGN_EXTEND)
               && GET_MODE_SIZE (GET_MODE (XEXP (a, 0))) == 4) {
 	      if (!speed && !(TARGET_68020 || TARGET_COLDFIRE))
@@ -997,8 +998,9 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
 		  *total = COST_LIBCALL;
 		  return true;
 		}
-              *total = TUNE_68060 ? 4 * COST_TABLE[IDX_MULT_68000_WORD_MUL] + COST_TABLE[IDX_ADD_L]
-                                  : COST_TABLE[IDX_MULT_68000_LONG_MUL];
+              *total = (TUNE_68060 || !TARGET_68020)
+                       ? 4 * COST_TABLE[IDX_MULT_68000_WORD_MUL] + COST_TABLE[IDX_ADD_L]
+                       : COST_TABLE[IDX_MULT_68000_LONG_MUL];
               return true;
           }
 
@@ -1055,20 +1057,24 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
       case UMOD:
         {
           rtx a = XEXP(x, 0);
-	  bool libcall = (!speed && SCALAR_INT_MODE_P (mode)
+	  /* Without divs.l and divu.l, a 32-bit division is a call to
+	     __udivsi3 or kin, whose fast path is two divu.w.  That is what
+	     a division by a constant competes with.  */
+	  bool libcall = (SCALAR_INT_MODE_P (mode)
 			  && GET_MODE_SIZE (mode) > 2
 			  && !(TARGET_68020 || TARGET_CF_HWDIV));
+	  int libcall_cost = speed ? COST_LIBCALL + 2 * COST_DIV_W : COST_LIBCALL;
 	  if (m68k_costs_engine (a, mode, code, 0, total, speed))
 	    {
 	      if (libcall)
-		*total += COST_LIBCALL;
+		*total += libcall_cost;
 	      else
 		*total += GET_MODE_SIZE (mode) > 2 ? COST_DIV_L : COST_DIV_W;
 	      return true;
 	    }
 	  if (libcall)
 	    {
-	      *total = COST_LIBCALL;
+	      *total = libcall_cost;
 	      return true;
 	    }
 	  break;

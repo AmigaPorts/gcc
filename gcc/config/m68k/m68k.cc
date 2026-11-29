@@ -4860,6 +4860,22 @@ m68k_expand_mulsidi3 (rtx dest, rtx a, rtx b, bool unsignedp)
   emit_move_insn (gen_highpart (SImode, dest), hi);
 }
 
+/* The 32-bit product on the 68000 and 68010: the __mulsi3 call that
+   expand_binop makes without a mulsi3 pattern (see the mulsi3 expander).  */
+
+void
+m68k_expand_mulsi3_libcall (rtx dest, rtx a, rtx b)
+{
+  start_sequence ();
+  rtx value = emit_library_call_value (optab_libfunc (smul_optab, SImode),
+				       NULL_RTX, LCT_CONST, SImode,
+				       a, SImode, b, SImode);
+  rtx_insn *insns = end_sequence ();
+  rtx target = gen_reg_rtx (SImode);
+  emit_libcall_block (insns, target, value, gen_rtx_MULT (SImode, a, b));
+  emit_move_insn (dest, target);
+}
+
 /* Split X into a base and a constant offset, storing them in *BASE
    and *OFFSET respectively.  */
 
