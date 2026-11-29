@@ -2,12 +2,14 @@
 // { dg-options "-O2 -fomit-frame-pointer" }
 
 // Without a frame pointer the locals of a function are addressed from the
-// stack pointer.  An exception can leave a call while arguments of that
-// call, and of an outer call, are on the stack.  The unwinder removes
-// them before it enters the handler, so the handler and the code after it
-// must find the locals at the offsets of a stack with no arguments on it.
-// The path without an exception continues with the outer arguments still
-// on the stack.
+// stack pointer.  An exception can leave a call while the arguments of
+// that call are on the stack.  The unwinder removes them before it enters
+// the handler, so the handler and the code after it must find the locals
+// at the offsets of a stack with no arguments on it.  The path without
+// an exception continues with the arguments on the stack until the next
+// insn removes them.  GCC computes the inner call of a nested call
+// before it pushes the arguments of the outer call, so no argument of
+// an outer call is on the stack at the throw in these functions.
 
 extern "C" void abort ();
 
@@ -41,7 +43,8 @@ fill (volatile int *p, int n, int base)
     p[i] = base + i;
 }
 
-// The inner call throws while two arguments of sum5 are on the stack.
+// The inner call throws with its four arguments on the stack, between a
+// constructor and the call of sum5.
 __attribute__ ((noinline, noclone)) static int
 nested (int doit)
 {
