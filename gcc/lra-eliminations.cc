@@ -1354,6 +1354,13 @@ lra_bb_entry_sp_offset (basic_block bb)
   return 0;
 }
 
+/* Free the stack pointer offsets of the current function.  */
+void
+lra_eliminate_finish (void)
+{
+  bb_entry_sp_offset.release ();
+}
+
 /* Set BB_ENTRY_SP_OFFSET from DELTA, the change that each block makes to
    the stack pointer.  A block can end with arguments on the stack when
    its last insn is a call that can throw, because the insns that pop the

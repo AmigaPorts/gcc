@@ -2661,6 +2661,7 @@ lra (FILE *f, int verbose)
     lra_clear_live_ranges ();
   lra_live_ranges_finish ();
   lra_constraints_finish ();
+  lra_eliminate_finish ();
   finish_reg_info ();
   sbitmap_free (lra_constraint_insn_stack_bitmap);
   lra_constraint_insn_stack.release ();
