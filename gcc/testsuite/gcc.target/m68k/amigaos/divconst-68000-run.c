@@ -2,7 +2,7 @@
    by the reciprocal, against the same operations with the divisor in a
    volatile, which call libgcc's helpers.  Signed and unsigned, divisors
    from 3 to 0x80000001, dividends at the boundaries and pseudo-random.
-   Also the 32x32->64 product against a shift-and-add one.  */
+   Also the 32x32->64 and 64x64 products against shift-and-add ones.  */
 
 /* { dg-do run } */
 /* { dg-skip-if "the 68000 has no -fbaserel32" { *-*-* } { "-fbaserel32" "-resident32" } { "" } } */
@@ -56,6 +56,33 @@ mul64 (u32 a, u32 b)
   return (u64) a * b;
 }
 
+static u64
+ref_mul64x64 (u64 a, u64 b)
+{
+  u64 p = 0;
+
+  for (; b != 0; b >>= 1, a <<= 1)
+    if (b & 1)
+      p += a;
+  return p;
+}
+
+__attribute__ ((noipa)) static u64
+mul64x64 (u64 a, u64 b)
+{
+  return a * b;
+}
+
+static void
+check64 (u32 hi, u32 lo)
+{
+  u64 a = (u64) hi << 32 | lo, b = (u64) lo << 32 | hi;
+
+  if (mul64x64 (a, b) != ref_mul64x64 (a, b)
+      || mul64x64 (a, lo) != ref_mul64x64 (a, lo))
+    abort ();
+}
+
 int
 main (void)
 {
@@ -69,8 +96,11 @@ main (void)
     {
       check (edges[i]);
       for (unsigned j = 0; j < sizeof (edges) / sizeof (edges[0]); j++)
-	if (mul64 (edges[i], edges[j]) != ref_mul (edges[i], edges[j]))
-	  abort ();
+	{
+	  if (mul64 (edges[i], edges[j]) != ref_mul (edges[i], edges[j]))
+	    abort ();
+	  check64 (edges[i], edges[j]);
+	}
     }
   for (int i = 0; i < 300; i++)
     {
@@ -79,6 +109,7 @@ main (void)
       check (x >> (x & 31));
       if (mul64 (x, x >> 7) != ref_mul (x, x >> 7))
 	abort ();
+      check64 (x, x >> (x & 31));
     }
   return 0;
 }
