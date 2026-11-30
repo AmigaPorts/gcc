@@ -63,9 +63,9 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #define FUNC(x) .proc
 #endif
 
-/* On AmigaOS every C library defines __mulsi3 too, and its own must win:
-   this one is weak, for programs without one.  lb1amigaos.S has the
-   division helpers.  */
+/* On AmigaOS a C library may define __mulsi3 and the soft-float
+   arithmetic too, with calls to the ROM's math libraries, and its own
+   must win: these are weak.  lb1amigaos.S has the division helpers.  */
 #ifdef __amigaos__
 #define AMIGAOS_WEAK(x) .weak SYM (x)
 #else
@@ -190,6 +190,34 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 	.endm
 
 #  endif
+
+# elif defined (__amigaos__)
+
+	/* Versions for AmigaOS -fbaserel and -resident: data is addressed
+	   from a4, with a 16-bit offset, or a 32-bit one with -fbaserel32
+	   (__PIC__ 4).  Code is reached with absolute calls, as without
+	   them, since a 16-bit bra can't span a large program.  */
+
+	.macro PICLEA sym, reg
+#if __PIC__ == 4
+	lea	(\sym:L,a4), \reg
+#else
+	lea	(\sym:W,a4), \reg
+#endif
+	.endm
+
+	.macro PICPEA sym, areg
+	PICLEA	\sym, \areg
+	movel	\areg, sp@-
+	.endm
+
+	.macro PICCALL addr
+	jbsr	\addr
+	.endm
+
+	.macro PICJUMP addr
+	jmp	\addr
+	.endm
 
 # else /* !__uClinux__ */
 
@@ -640,7 +668,21 @@ SYM (__modsi3):
 #endif /* L_modsi3 */
 
 
-#ifdef  L_double
+/* _double has all the double precision routines in one object.  AmigaOS
+   assembles them one entry point per object instead, so that a program
+   links only those it calls: _df_add has __adddf3 and __subdf3, _df_mul,
+   _df_div, _df_neg and _df_cmp the others, and _df_common the exits and
+   the rounding they share.  _float and _sf_* are the same for float.  */
+#if defined (L_df_common) || defined (L_df_add) || defined (L_df_mul) \
+    || defined (L_df_div) || defined (L_df_neg) || defined (L_df_cmp)
+#define L_double_part
+#endif
+#if defined (L_sf_common) || defined (L_sf_add) || defined (L_sf_mul) \
+    || defined (L_sf_div) || defined (L_sf_neg) || defined (L_sf_cmp)
+#define L_float_part
+#endif
+
+#if defined (L_double) || defined (L_double_part)
 
 	.globl	SYM (_fpCCR)
 	.globl  $_exception_handler
@@ -684,13 +726,35 @@ ROUND_TO_MINUS    = 3 | round result towards minus infinity
 	.globl SYM (__divdf3)
 	.globl SYM (__negdf2)
 	.globl SYM (__cmpdf2)
+	AMIGAOS_WEAK (__adddf3)
+	AMIGAOS_WEAK (__subdf3)
+	AMIGAOS_WEAK (__muldf3)
+	AMIGAOS_WEAK (__divdf3)
+	AMIGAOS_WEAK (__negdf2)
+	AMIGAOS_WEAK (__cmpdf2)
 	.globl SYM (__cmpdf2_internal)
 	.hidden SYM (__cmpdf2_internal)
+#ifdef L_double_part
+| The exits and the rounding that _df_common shares with the other parts.
+| Each part reaches them through jmp stubs with their local names: a 16-bit
+| branch can't reach another object once the linker places it 32 KB away.
+	.globl	SYM (__df_den), SYM (__df_infty), SYM (__df_overflow)
+	.globl	SYM (__df_underflow), SYM (__df_inop), SYM (__df_div0)
+	.globl	SYM (__df_round_exit), SYM (__df_round_to_nearest)
+	.globl	SYM (__df_round_to_zero), SYM (__df_round_to_plus)
+	.globl	SYM (__df_round_to_minus)
+	.hidden	SYM (__df_den), SYM (__df_infty), SYM (__df_overflow)
+	.hidden	SYM (__df_underflow), SYM (__df_inop), SYM (__df_div0)
+	.hidden	SYM (__df_round_exit), SYM (__df_round_to_nearest)
+	.hidden	SYM (__df_round_to_zero), SYM (__df_round_to_plus)
+	.hidden	SYM (__df_round_to_minus)
+#endif
 
 	.text
 	.even
 
-| These are common routines to return and signal exceptions.	
+#if defined (L_double) || defined (L_df_common)
+| These are common routines to return and signal exceptions.
 
 Ld$den:
 | Return and signal a denormalized number
@@ -736,6 +800,16 @@ Ld$div$0:
 	moveq	IMM (DOUBLE_FLOAT),d6
 	PICJUMP	$_exception_handler
 
+#ifdef L_df_common
+SYM (__df_den) = Ld$den
+SYM (__df_infty) = Ld$infty
+SYM (__df_overflow) = Ld$overflow
+SYM (__df_underflow) = Ld$underflow
+SYM (__df_inop) = Ld$inop
+SYM (__df_div0) = Ld$div$0
+#endif
+#endif /* L_double || L_df_common */
+
 |=============================================================================
 |=============================================================================
 |                         double precision routines
@@ -755,6 +829,17 @@ Ld$div$0:
 | All the routines are callable from C programs, and return the result 
 | in the register pair d0-d1. They also preserve all registers except 
 | d0-d1 and a0-a1.
+
+#if defined (L_double) || defined (L_df_add)
+#ifdef L_df_add
+Ld$infty:		jmp	SYM (__df_infty)
+Ld$overflow:		jmp	SYM (__df_overflow)
+Ld$inop:		jmp	SYM (__df_inop)
+Lround$to$nearest:	jmp	SYM (__df_round_to_nearest)
+Lround$to$zero:		jmp	SYM (__df_round_to_zero)
+Lround$to$plus:		jmp	SYM (__df_round_to_plus)
+Lround$to$minus:	jmp	SYM (__df_round_to_minus)
+#endif
 
 |=============================================================================
 |                              __subdf3
@@ -1490,6 +1575,14 @@ Ladddf$nf:
 	beq	Ld$infty	| if a is INFINITY return with this sign
 	bchg	IMM (31),d7	| else we know b is INFINITY and has
 	bra	Ld$infty	| the opposite sign
+#endif /* L_double || L_df_add */
+
+#if defined (L_double) || defined (L_df_mul)
+#ifdef L_df_mul
+Ld$overflow:		jmp	SYM (__df_overflow)
+Ld$inop:		jmp	SYM (__df_inop)
+Lround$exit:		jmp	SYM (__df_round_exit)
+#endif
 
 |=============================================================================
 |                              __muldf3
@@ -1822,7 +1915,16 @@ Lmuldf$b$den:
 	btst	IMM (20),d2	|
 	bne	Lmuldf$2	|
 	bra	1b
+#endif /* L_double || L_df_mul */
 
+#if defined (L_double) || defined (L_df_div)
+#ifdef L_df_div
+Ld$overflow:		jmp	SYM (__df_overflow)
+Ld$underflow:		jmp	SYM (__df_underflow)
+Ld$inop:		jmp	SYM (__df_inop)
+Ld$div$0:		jmp	SYM (__df_div0)
+Lround$exit:		jmp	SYM (__df_round_exit)
+#endif
 
 |=============================================================================
 |                              __divdf3
@@ -2137,7 +2239,9 @@ Ldivdf$b$den:
 	btst	IMM (DBL_MANT_DIG-32-1),d2
 	bne	Ldivdf$2
 	bra	1b
+#endif /* L_double || L_df_div */
 
+#if defined (L_double) || defined (L_df_common)
 Lround$exit:
 | This is a common exit point for __muldf3 and __divdf3. When they enter
 | this point the sign of the result is in d7, the result in d0-d1, normalized
@@ -2266,6 +2370,13 @@ Lround$0:
 #endif
 	unlk	a6
 	rts
+#endif /* L_double || L_df_common */
+
+#if defined (L_double) || defined (L_df_neg)
+#ifdef L_df_neg
+Ld$infty:		jmp	SYM (__df_infty)
+Ld$inop:		jmp	SYM (__df_inop)
+#endif
 
 |=============================================================================
 |                              __negdf2
@@ -2311,6 +2422,12 @@ SYM (__negdf2):
 	rts
 2:	bclr	IMM (31),d0
 	bra	1b
+#endif /* L_double || L_df_neg */
+
+#if defined (L_double) || defined (L_df_cmp)
+#ifdef L_df_cmp
+Ld$inop:		jmp	SYM (__df_inop)
+#endif
 
 |=============================================================================
 |                              __cmpdf2
@@ -2456,13 +2573,15 @@ SYM (__cmpdf2):
 	PICCALL	SYM (__cmpdf2_internal)
 	unlk	a6
 	rts
+#endif /* L_double || L_df_cmp */
 
+#if defined (L_double) || defined (L_df_common)
 |=============================================================================
 |                           rounding routines
 |=============================================================================
 
 | The rounding routines expect the number to be normalized in registers
-| d0-d1-d2-d3, with the exponent in register d4. They assume that the 
+| d0-d1-d2-d3, with the exponent in register d4. They assume that the
 | exponent is larger or equal to 1. They return a properly normalized number
 | if possible, and a denormalized number otherwise. The exponent is returned
 | in d4.
@@ -2556,9 +2675,18 @@ Lround$to$zero:
 Lround$to$plus:
 Lround$to$minus:
 	jmp	a0@
-#endif /* L_double */
 
-#ifdef  L_float
+#ifdef L_df_common
+SYM (__df_round_exit) = Lround$exit
+SYM (__df_round_to_nearest) = Lround$to$nearest
+SYM (__df_round_to_zero) = Lround$to$zero
+SYM (__df_round_to_plus) = Lround$to$plus
+SYM (__df_round_to_minus) = Lround$to$minus
+#endif
+#endif /* L_double || L_df_common */
+#endif /* L_double || L_double_part */
+
+#if defined (L_float) || defined (L_float_part)
 
 	.globl	SYM (_fpCCR)
 	.globl  $_exception_handler
@@ -2604,14 +2732,34 @@ ROUND_TO_MINUS    = 3 | round result towards minus infinity
 	.globl SYM (__divsf3)
 	.globl SYM (__negsf2)
 	.globl SYM (__cmpsf2)
+	AMIGAOS_WEAK (__addsf3)
+	AMIGAOS_WEAK (__subsf3)
+	AMIGAOS_WEAK (__mulsf3)
+	AMIGAOS_WEAK (__divsf3)
+	AMIGAOS_WEAK (__negsf2)
+	AMIGAOS_WEAK (__cmpsf2)
 	.globl SYM (__cmpsf2_internal)
 	.hidden SYM (__cmpsf2_internal)
+#ifdef L_float_part
+| What _sf_common shares with the other parts, as for _df_common.
+	.globl	SYM (__sf_den), SYM (__sf_infty), SYM (__sf_overflow)
+	.globl	SYM (__sf_underflow), SYM (__sf_inop), SYM (__sf_div0)
+	.globl	SYM (__sf_round_exit), SYM (__sf_round_to_nearest)
+	.globl	SYM (__sf_round_to_zero), SYM (__sf_round_to_plus)
+	.globl	SYM (__sf_round_to_minus)
+	.hidden	SYM (__sf_den), SYM (__sf_infty), SYM (__sf_overflow)
+	.hidden	SYM (__sf_underflow), SYM (__sf_inop), SYM (__sf_div0)
+	.hidden	SYM (__sf_round_exit), SYM (__sf_round_to_nearest)
+	.hidden	SYM (__sf_round_to_zero), SYM (__sf_round_to_plus)
+	.hidden	SYM (__sf_round_to_minus)
+#endif
 
-| These are common routines to return and signal exceptions.	
+| These are common routines to return and signal exceptions.
 
 	.text
 	.even
 
+#if defined (L_float) || defined (L_sf_common)
 Lf$den:
 | Return and signal a denormalized number
 	orl	d7,d0
@@ -2651,6 +2799,16 @@ Lf$div$0:
 	moveq	IMM (SINGLE_FLOAT),d6
 	PICJUMP	$_exception_handler
 
+#ifdef L_sf_common
+SYM (__sf_den) = Lf$den
+SYM (__sf_infty) = Lf$infty
+SYM (__sf_overflow) = Lf$overflow
+SYM (__sf_underflow) = Lf$underflow
+SYM (__sf_inop) = Lf$inop
+SYM (__sf_div0) = Lf$div$0
+#endif
+#endif /* L_float || L_sf_common */
+
 |=============================================================================
 |=============================================================================
 |                         single precision routines
@@ -2670,6 +2828,17 @@ Lf$div$0:
 | All the routines are callable from C programs, and return the result 
 | in the single register d0. They also preserve all registers except 
 | d0-d1 and a0-a1.
+
+#if defined (L_float) || defined (L_sf_add)
+#ifdef L_sf_add
+Lf$infty:		jmp	SYM (__sf_infty)
+Lf$overflow:		jmp	SYM (__sf_overflow)
+Lf$inop:		jmp	SYM (__sf_inop)
+Lround$to$nearest:	jmp	SYM (__sf_round_to_nearest)
+Lround$to$zero:		jmp	SYM (__sf_round_to_zero)
+Lround$to$plus:		jmp	SYM (__sf_round_to_plus)
+Lround$to$minus:	jmp	SYM (__sf_round_to_minus)
+#endif
 
 |=============================================================================
 |                              __subsf3
@@ -3166,6 +3335,14 @@ Laddsf$nf:
 	beq	Lf$infty	| if a is INFINITY return with this sign
 	bchg	IMM (31),d7	| else we know b is INFINITY and has
 	bra	Lf$infty	| the opposite sign
+#endif /* L_float || L_sf_add */
+
+#if defined (L_float) || defined (L_sf_mul)
+#ifdef L_sf_mul
+Lf$overflow:		jmp	SYM (__sf_overflow)
+Lf$inop:		jmp	SYM (__sf_inop)
+Lround$exit:		jmp	SYM (__sf_round_exit)
+#endif
 
 |=============================================================================
 |                             __mulsf3
@@ -3381,6 +3558,16 @@ Lmulsf$b$den:
 	btst	IMM (FLT_MANT_DIG-1),d1
 	bne	Lmulsf$2	|
 	bra	1b		| else loop back
+#endif /* L_float || L_sf_mul */
+
+#if defined (L_float) || defined (L_sf_div)
+#ifdef L_sf_div
+Lf$overflow:		jmp	SYM (__sf_overflow)
+Lf$underflow:		jmp	SYM (__sf_underflow)
+Lf$inop:		jmp	SYM (__sf_inop)
+Lf$div$0:		jmp	SYM (__sf_div0)
+Lround$exit:		jmp	SYM (__sf_round_exit)
+#endif
 
 |=============================================================================
 |                             __divsf3
@@ -3596,9 +3783,11 @@ Ldivsf$b$den:
 	btst	IMM (FLT_MANT_DIG-1),d1
 	bne	Ldivsf$2
 	bra	1b
+#endif /* L_float || L_sf_div */
 
+#if defined (L_float) || defined (L_sf_common)
 Lround$exit:
-| This is a common exit point for __mulsf3 and __divsf3. 
+| This is a common exit point for __mulsf3 and __divsf3.
 
 | First check for underlow in the exponent:
 #ifndef __mcoldfire__
@@ -3704,6 +3893,13 @@ Lround$0:
 #endif
 	unlk	a6
 	rts
+#endif /* L_float || L_sf_common */
+
+#if defined (L_float) || defined (L_sf_neg)
+#ifdef L_sf_neg
+Lf$infty:		jmp	SYM (__sf_infty)
+Lf$inop:		jmp	SYM (__sf_inop)
+#endif
 
 |=============================================================================
 |                             __negsf2
@@ -3748,6 +3944,12 @@ SYM (__negsf2):
 	rts
 2:	bclr	IMM (31),d0
 	bra	1b
+#endif /* L_float || L_sf_neg */
+
+#if defined (L_float) || defined (L_sf_cmp)
+#ifdef L_sf_cmp
+Lf$inop:		jmp	SYM (__sf_inop)
+#endif
 
 |=============================================================================
 |                             __cmpsf2
@@ -3864,7 +4066,9 @@ SYM (__cmpsf2):
 	PICCALL SYM (__cmpsf2_internal)
 	unlk	a6
 	rts
+#endif /* L_float || L_sf_cmp */
 
+#if defined (L_float) || defined (L_sf_common)
 |=============================================================================
 |                           rounding routines
 |=============================================================================
@@ -3941,7 +4145,16 @@ Lround$to$zero:
 Lround$to$plus:
 Lround$to$minus:
 	jmp	a0@
-#endif /* L_float */
+
+#ifdef L_sf_common
+SYM (__sf_round_exit) = Lround$exit
+SYM (__sf_round_to_nearest) = Lround$to$nearest
+SYM (__sf_round_to_zero) = Lround$to$zero
+SYM (__sf_round_to_plus) = Lround$to$plus
+SYM (__sf_round_to_minus) = Lround$to$minus
+#endif
+#endif /* L_float || L_sf_common */
+#endif /* L_float || L_float_part */
 
 | gcc expects the routines __eqdf2, __nedf2, __gtdf2, __gedf2,
 | __ledf2, __ltdf2 to all return the same value as a direct call to

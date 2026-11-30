@@ -502,6 +502,9 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
 #define LIB_SPEC \
   "-lvc -lamiga "
 #else
+/* -lm comes before -lgcc: libnix's and clib2's libm define the soft-float
+   arithmetic with calls to the ROM's math libraries, and must win over
+   libgcc's weak versions also for the calls from the C library.  */
 #define LIB_SPEC \
   "-( " \
   "%{noixemul:%(lib_libnix)} " \
@@ -512,10 +515,10 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
   "%{mcrt=newlib:%(lib_newlib)} " \
   "%{!mcrt=*:%{!noixemul:%(lib_newlib)}} " \
   "%{fprofile-arcs|fprofile-generate*|coverage:-lgcov} " \
+  "%{lm:-lm } "\
   "-lamiga -lgcc "\
   __LATOMIC__ \
   __LPTHREAD__ \
-  "%{lm:-lm } "\
   "-) "
 #endif
 
