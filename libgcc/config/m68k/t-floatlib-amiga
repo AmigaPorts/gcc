@@ -6,11 +6,10 @@ LIB1ASMFUNCS = _mulsi3 _amigaos_udivmodsi _amigaos_divmodsi \
 	_amigaos_udivsi3 _amigaos_umodsi3 _amigaos_divsi3 _amigaos_modsi3 \
 	_amigaos_udivmodsi4 _amigaos_divmodsi4 \
 	_df_common _df_add _df_mul _df_div _df_neg _df_cmp \
-	_sf_common _sf_add _sf_mul _sf_div _sf_neg _sf_cmp _floatex
+	_sf_common _sf_add _sf_mul _sf_div _sf_neg _sf_cmp _floatex \
+	_amigaos_eqdf2 _amigaos_ledf2 _amigaos_eqsf2 _amigaos_lesf2
 
-LIB2ADD += $(srcdir)/config/m68k/amigaos-cmpdf2.c \
-	$(srcdir)/config/m68k/amigaos-cmpsf2.c \
-	$(srcdir)/config/m68k/fpextendsfdf2.S \
+LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	$(srcdir)/config/m68k/fptruncdfsf2.S \
 	$(srcdir)/config/m68k/fpfloatdidf.S \
 	xfpgnulib.c xfpgnulib__unordsf2.c xfpgnulib__unorddf2.c \
