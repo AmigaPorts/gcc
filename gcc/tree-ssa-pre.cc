@@ -3824,6 +3824,16 @@ do_hoist_insertion (basic_block block)
   /* At least two successors, or else...  */
   gcc_assert (EDGE_COUNT (block->succs) >= 2);
 
+  /* Hoisting into a block that tests for a loop exit saves no time: the
+     value is computed once in each iteration either way.  It only keeps
+     more values live across the loop body, which can make the register
+     allocator spill inside the loop.  */
+  if (optimize_bb_for_speed_p (block)
+      && loop_outer (block->loop_father))
+    FOR_EACH_EDGE (e, ei, block->succs)
+      if (loop_exit_edge_p (block->loop_father, e))
+	return false;
+
   /* Check that all successors of BLOCK are dominated by block.
      We could use dominated_by_p() for this, but actually there is a much
      quicker check: any successor that is dominated by BLOCK can't have
