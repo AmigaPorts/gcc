@@ -3,7 +3,7 @@
    ones, infinities and NaNs, against an order computed on the bits.  */
 
 /* { dg-do run } */
-/* { dg-skip-if "the 68000 has no -fbaserel32, the 6888x does it inline" { *-*-* } { "-fbaserel32" "-resident32" "-m68881" } { "" } } */
+/* { dg-skip-if "the 68000 has no -fbaserel32, the 6888x does it inline" { *-*-* } { "-fbaserel32" "-resident32" "-m68881" "-mhard-float" } { "" } } */
 /* { dg-options "-m68000 -O2" } */
 
 extern void abort (void);
