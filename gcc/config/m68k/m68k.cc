@@ -846,6 +846,17 @@ m68k_option_override (void)
   if (!OPTION_SET_P (flag_dep_fusion))
     flag_dep_fusion = 0;
 
+  /* LRA reloads a spilled input of a two-address instruction into a new
+     pseudo and copies the result from it to the output.  When that pseudo
+     does not get the output's register, the copy stays.  regrename gives
+     the temporary the copy's destination, which makes the copy a no-op;
+     rs6000 enables it the same way.  On the 68000 it also replaces
+     in-place address increments with copies to other registers, and
+     Benchwork loses more there (memcpy-large, lha-pack) than it gains.  */
+  if (optimize >= 2 && TARGET_68020)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 flag_rename_registers, 1);
+
   /* A call costs the 68k much more than the few instructions that the
      default early-inlining limit allows: the arguments go through memory
      and the callee saves its own registers.  Inline larger callees early,
