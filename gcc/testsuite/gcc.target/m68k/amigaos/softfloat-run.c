@@ -30,26 +30,10 @@ fbits (float x)
   return v.u;
 }
 
-static double
-dfrom (u64 u)
-{
-  union d v;
-  v.u = u;
-  return v.d;
-}
-
-static float
-ffrom (u32 u)
-{
-  union f v;
-  v.u = u;
-  return v.f;
-}
-
 volatile double d1 = 1.0, d3 = 3.0, dnorm = 0x1p-1022, dbig = 0x1p1023;
 volatile float f1 = 1.0f, f3 = 3.0f, fnorm = 0x1p-126f, fbig = 0x1p127f;
-volatile double dzero = 0.0;
-volatile float fzero = 0.0f;
+volatile double dzero = 0.0, dnegzero = -0.0;
+volatile float fzero = 0.0f, fsubmin = 0x1p-149f;
 volatile long l7 = -7;
 volatile unsigned long ubig = 0xfffffff0ul;
 
@@ -87,8 +71,8 @@ main (void)
   /* Conversions, also of an infinity, a subnormal and -0.  */
   CHECK (dbits ((double) finf) == 0x7ff0000000000000ull);
   CHECK (fbits ((float) dinf) == 0x7f800000);
-  CHECK (fbits ((float) dfrom (0x8000000000000000ull)) == 0x80000000);
-  CHECK (dbits ((double) ffrom (0x00000001)) == 0x36a0000000000000ull);
+  CHECK (fbits ((float) dnegzero) == 0x80000000);
+  CHECK (dbits ((double) fsubmin) == 0x36a0000000000000ull);
   CHECK (fbits ((float) dsub) == 0);
   CHECK ((long) (d3 * l7) == -21 && (float) l7 == -7.0f);
   CHECK ((unsigned long) (double) ubig == ubig);

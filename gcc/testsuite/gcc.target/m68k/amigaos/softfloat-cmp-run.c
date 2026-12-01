@@ -1,10 +1,11 @@
 /* The soft-float compares, ==, !=, <, <=, > and >= on doubles and floats,
    on every pair of signed zeros, subnormals, normal numbers, the largest
-   ones, infinities and NaNs, against an order computed on the bits.  */
+   ones, infinities and NaNs, against an order computed on the bits.
+   -lgcc comes before the C library, so the compares are libgcc's.  */
 
 /* { dg-do run } */
 /* { dg-skip-if "the 68000 has no -fbaserel32, the 6888x does it inline" { *-*-* } { "-fbaserel32" "-resident32" "-m68881" "-mhard-float" } { "" } } */
-/* { dg-options "-m68000 -O2" } */
+/* { dg-options "-m68000 -O2 -lgcc" } */
 
 extern void abort (void);
 
@@ -71,7 +72,8 @@ static const u32 dv[][2] = {
   { 0xffefffff, 0xffffffff }, { 0x7ff00000, 0 }, { 0xfff00000, 0 },
   { 0x7ff00000, 1 }, { 0x7ff80000, 0 }, { 0xfff00000, 1 },
   { 0xffffffff, 0xffffffff }, { 0x40000000, 0x80000000 },
-  { 0xc0000000, 0x80000000 }
+  { 0xc0000000, 0x80000000 }, { 0x3ff00000, 0x80000000 },
+  { 0xbff00000, 0x80000000 }
 };
 
 static const u32 fv[] = {
