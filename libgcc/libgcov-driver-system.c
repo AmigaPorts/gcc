@@ -113,14 +113,20 @@ create_file_directory (char *filename)
         *s  = '\0';
 
         /* Try to make directory if it doesn't already exist.  */
+#ifdef __amigaos__
+	/* newlib for AmigaOS has no access ().  mkdir () fails with EEXIST
+	   for a directory that is there.  */
+        if (mkdir (filename, 0777) == -1
+#else
         if (access (filename, F_OK) == -1
-#if defined(TARGET_POSIX_IO) || defined(__amigaos__)
+#ifdef TARGET_POSIX_IO
 	    && mkdir (filename, 0777) == -1
 #else
 #ifdef mkdir
 #undef mkdir
 #endif
             && mkdir (filename) == -1
+#endif
 #endif
             /* The directory might have been made by another process.  */
             && errno != EEXIST)

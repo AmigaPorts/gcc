@@ -56,7 +56,8 @@ void __gcov_init (struct gcov_info *p __attribute__ ((unused))) {}
 #include <sys/locking.h>
 #include <sys/stat.h>
 #elif defined(__amigaos__)
-/* mkdir () for create_file_directory ().  */
+/* mkdir () and errno for create_file_directory ().  */
+#include <errno.h>
 #include <sys/stat.h>
 #endif
 
