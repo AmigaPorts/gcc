@@ -5,50 +5,35 @@
 /* libgcov on AmigaOS without GCOV_PREFIX.  The data file name is the
    object's path on the build host, "/home/.../<name>.gcda", and on AmigaOS
    "/home" names a directory in the parent of the current directory.  The
-   file goes to the current directory under its own name instead, and no
-   directories are made.  */
+   whole host path goes below the current directory instead, so that two
+   objects with the same file name in different directories stay apart: the
+   file must be found there, below at least one directory.  */
 
-#include <dirent.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+#include "profile-find.h"
 
 extern void __gcov_dump (void);
 
 int
 main (void)
 {
-  DIR *d;
-  struct dirent *e;
-  int n = 0;
+  char path[512];
 
   unsetenv ("GCOV_PREFIX");
   unsetenv ("GCOV_PREFIX_STRIP");
   __gcov_dump ();
 
-  /* "" is the current directory.  */
-  d = opendir ("");
-  if (!d)
+  if (!profile_find ("", "profile-host-path-run", path, sizeof path, 0))
     {
-      printf ("FAIL: opendir\n");
+      printf ("FAIL: no data file below the current directory\n");
       return 1;
     }
-  while ((e = readdir (d)) != NULL)
+  if (strchr (path, '/') == NULL)
     {
-      size_t l = strlen (e->d_name);
-      if (l > 5 && strcmp (e->d_name + l - 5, ".gcda") == 0
-	  && strstr (e->d_name, "profile-host-path-run") != NULL
-	  && strchr (e->d_name, '/') == NULL)
-	{
-	  n++;
-	  remove (e->d_name);
-	}
-    }
-  closedir (d);
-  if (n != 1)
-    {
-      printf ("FAIL: %d data files in the current directory\n", n);
+      printf ("FAIL: %s is not below a directory\n", path);
+      profile_remove (path, "");
       return 1;
     }
+  profile_remove (path, "");
   return 0;
 }

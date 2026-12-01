@@ -94,7 +94,7 @@ gcov_error_exit (void)
 static int
 create_file_directory (char *filename)
 {
-#if !defined(TARGET_POSIX_IO) && !defined(_WIN32) && !defined(__amigaos__)
+#if !defined(TARGET_POSIX_IO) && !defined(_WIN32) && !defined(GCOV_AMIGAOS_PATHS)
   (void) filename;
   return -1;
 #else
@@ -113,7 +113,7 @@ create_file_directory (char *filename)
         *s  = '\0';
 
         /* Try to make directory if it doesn't already exist.  */
-#ifdef __amigaos__
+#ifdef GCOV_AMIGAOS_PATHS
 	/* newlib for AmigaOS has no access ().  mkdir () fails with EEXIST
 	   for a directory that is there.  */
         if (mkdir (filename, 0777) == -1
@@ -245,7 +245,7 @@ allocate_filename_struct (struct gcov_filename *gf)
 
   /* If no prefix was specified and a prefix stip, then we assume
      relative.  */
-#ifndef __amigaos__
+#ifndef GCOV_AMIGAOS_PATHS
   if (!prefix_length && gf->strip)
     {
       gcov_prefix = ".";
@@ -296,24 +296,29 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
           }
     }
 
-#ifdef __amigaos__
-  /* Without GCOV_PREFIX, a name that starts with a separator is a path on
-     the build host, and on AmigaOS "/x" names the parent directory.  Keep
-     what GCOV_PREFIX_STRIP leaves, or else only the file name, in the
-     current directory.  */
-  if (!gf->prefix && IS_DIR_SEPARATOR (*fname))
+#ifdef GCOV_AMIGAOS_PATHS
+  /* A name that starts with a separator, or with a drive letter, ':' and a
+     separator, is a path on the build host: "/home/me/x.gcda" names
+     home/me/x.gcda in the parent of the current directory, and
+     "C:/Users/me/x.gcda" the parent of the C: assign.  Keep the whole path
+     as a relative hierarchy, below GCOV_PREFIX or else the current
+     directory, as GCOV_PREFIX=. does elsewhere: two objects with the same
+     file name in different directories stay apart, and every component is
+     as short as on the host.  GCOV_PREFIX_STRIP has removed what it was
+     asked to.  */
+  int host_path = 0;
+  if (IS_DIR_SEPARATOR (*fname) || *fname == '\\')
+    host_path = 1;
+  else if (((fname[0] >= 'A' && fname[0] <= 'Z')
+	    || (fname[0] >= 'a' && fname[0] <= 'z'))
+	   && fname[1] == ':' && (fname[2] == '/' || fname[2] == '\\'))
     {
-      if (gf->strip > 0)
-	while (IS_DIR_SEPARATOR (*fname))
-	  fname++;
-      else
-	{
-	  const char *base = fname + strlen (fname);
-	  while (!IS_DIR_SEPARATOR (base[-1]))
-	    base--;
-	  fname = base;
-	}
+      host_path = 2;
+      fname += 2;
     }
+  if (host_path)
+    while (IS_DIR_SEPARATOR (*fname) || *fname == '\\')
+      fname++;
 #endif
 
   /* Update complete filename with stripped original. */
@@ -323,7 +328,7 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
       if (HAS_DRIVE_SPEC(fname))
 	fname += 2;
 
-#ifdef __amigaos__
+#ifdef GCOV_AMIGAOS_PATHS
       /* "RAM:" followed by "/x" names the parent of RAM:'s root.  After a
 	 device or an assign the file name follows without a separator.  */
       if (gf->prefix[strlen (gf->prefix) - 1] == ':')
@@ -345,9 +350,49 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
   *gf->filename = '\0';
   if (prefix_length)
     strcat (gf->filename, gf->prefix);
+  /* Appended, not written over the first character of the prefix.  */
   if (append_slash)
-    *gf->filename++ = '/';
+    strcat (gf->filename, "/");
   strcat (gf->filename, fname);
+
+#ifdef GCOV_AMIGAOS_PATHS
+  /* "." and ".." are ordinary names on AmigaOS, and the build host's path
+     can hold them: DejaGnu links "-o ./x.exe".  Drop the first, and let the
+     second take the directory before it along.  A Windows path separates
+     with '\\' as well.  */
+  if (host_path)
+    {
+      char *start = gf->filename + prefix_length + append_slash;
+      char *w = start;
+      const char *r = start;
+
+      while (*r != '\0')
+	{
+	  const char *e = r;
+	  size_t n;
+
+	  while (*e != '\0' && *e != '/' && !(host_path == 2 && *e == '\\'))
+	    e++;
+	  n = e - r;
+	  if (n == 2 && r[0] == '.' && r[1] == '.')
+	    {
+	      while (w > start && w[-1] != '/')
+		w--;
+	      if (w > start)
+		w--;
+	    }
+	  else if (n > 0 && !(n == 1 && r[0] == '.'))
+	    {
+	      if (w > start)
+		*w++ = '/';
+	      memmove (w, r, n);
+	      w += n;
+	    }
+	  r = (*e != '\0') ? e + 1 : e;
+	}
+      *w = '\0';
+    }
+#endif
 
   gf->filename = replace_filename_variables (gf->filename);
 
