@@ -411,7 +411,7 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
 #define TARGET_ASM_OUTPUT_ADDR_CONST_EXTRA m68k_output_addr_const_extra
 
 #undef TARGET_CAN_USE_DOLOOP_P
-#define TARGET_CAN_USE_DOLOOP_P can_use_doloop_if_innermost
+#define TARGET_CAN_USE_DOLOOP_P hook_bool_wint_wint_uint_bool_true
 
 #undef TARGET_PREDICT_DOLOOP_P
 #define TARGET_PREDICT_DOLOOP_P m68k_predict_doloop_p
@@ -8486,12 +8486,12 @@ int m68k_address_cost(rtx x, machine_mode mode, addr_space_t t ATTRIBUTE_UNUSED,
 static bool
 m68k_predict_doloop_p (class loop *loop)
 {
-  /* Predict success for simple, predictable innermost loops so that IVOpts
-     preserves the scalar loop counter instead of turning it into a pointer comparison. */
-  if (loop->inner == NULL)
-    return true;
-
-  return false;
+  /* dbra and dbcc take any data register, at any loop depth, so a loop
+     that holds another loop can count down as well.  Predict success so
+     that IVOpts keeps the scalar counter instead of turning it into a
+     pointer comparison.  */
+  (void) loop;
+  return true;
 }
 
 static machine_mode
