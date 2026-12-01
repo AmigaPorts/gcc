@@ -1848,6 +1848,11 @@ Lmuldf$a$nf:
 	movel	a0,d7		| get sign bit back into d7
 	tstl	d1		| we know d0 == 0x7ff00000, so check d1
 	bne	Ld$inop		| if d1 <> 0 a is NaN
+	cmpl	IMM (0x7ff00000),d2 | a is INFINITY: b may be NaN
+	bhi	Ld$inop		|
+	bne	Ld$overflow	| b is finite: signal overflow
+	tstl	d3		| b's exponent is all ones: NaN if d3 <> 0
+	bne	Ld$inop		|
 	bra	Ld$overflow	| else signal overflow
 
 | If either number is zero return zero, unless the other is +/-INFINITY or
@@ -2187,8 +2192,9 @@ Ldivdf$b$0:
 	movel	a0,d7		| put a's sign bit back in d7 '
 	cmpl	IMM (0x7ff00000),d0 | compare d0 with INFINITY
 	bhi	Ld$inop		| if larger it is NaN
-	tstl	d1		| 
-	bne	Ld$inop		| 
+	bne	Ld$div$0	| if smaller a is finite
+	tstl	d1		| a's exponent is all ones: NaN if d1 <> 0
+	bne	Ld$inop		|
 	bra	Ld$div$0	| else signal DIVIDE_BY_ZERO
 
 Ldivdf$b$nf:
@@ -2373,55 +2379,18 @@ Lround$0:
 #endif /* L_double || L_df_common */
 
 #if defined (L_double) || defined (L_df_neg)
-#ifdef L_df_neg
-Ld$infty:		jmp	SYM (__df_infty)
-Ld$inop:		jmp	SYM (__df_inop)
-#endif
-
 |=============================================================================
 |                              __negdf2
 |=============================================================================
 
-| double __negdf2(double, double);
+| double __negdf2(double);
+| Negation flips the sign bit, of zeros, infinities and NaNs as well.
 	FUNC(__negdf2)
 SYM (__negdf2):
-#ifndef __mcoldfire__
-	link	a6,IMM (0)
-	moveml	d2-d7,sp@-
-#else
-	link	a6,IMM (-24)
-	moveml	d2-d7,sp@
-#endif
-	moveq	IMM (NEGATE),d5
-	movel	a6@(8),d0	| get number to negate in d0-d1
-	movel	a6@(12),d1	|
+	movel	sp@(4),d0	| get number to negate in d0-d1
+	movel	sp@(8),d1	|
 	bchg	IMM (31),d0	| negate
-	movel	d0,d2		| make a positive copy (for the tests)
-	bclr	IMM (31),d2	|
-	movel	d2,d4		| check for zero
-	orl	d1,d4		|
-	beq	2f		| if zero (either sign) return +zero
-	cmpl	IMM (0x7ff00000),d2 | compare to +INFINITY
-	blt	1f		| if finite, return
-	bhi	Ld$inop		| if larger (fraction not zero) is NaN
-	tstl	d1		| if d2 == 0x7ff00000 check d1
-	bne	Ld$inop		|
-	movel	d0,d7		| else get sign and return INFINITY
-	andl	IMM (0x80000000),d7
-	bra	Ld$infty		
-1:	PICLEA	SYM (_fpCCR),a0
-	movew	IMM (0),a0@
-#ifndef __mcoldfire__
-	moveml	sp@+,d2-d7
-#else
-	moveml	sp@,d2-d7
-	| XXX if frame pointer is ever removed, stack pointer must
-	| be adjusted here.
-#endif
-	unlk	a6
 	rts
-2:	bclr	IMM (31),d0
-	bra	1b
 #endif /* L_double || L_df_neg */
 
 #if defined (L_double) || defined (L_df_cmp)
@@ -3655,7 +3624,7 @@ Ldivsf$2:			|
 	bhi	2f		|
 	bset	d3,d6		| set a bit in d6
 	subl	d1,d0		| if a >= b  a <-- a-b
-	beq	3f		| if a is zero, exit
+	beq	4f		| if a is zero, exit
 2:	addl	d0,d0		| multiply a by 2
 #ifndef __mcoldfire__
 	dbra	d3,1b
@@ -3686,6 +3655,8 @@ Ldivsf$2:			|
 	addl	IMM (31),d3
 #endif
 	bset	d3,d1
+	bra	3f
+4:	movel	IMM (0),d1	| the division was exact: no sticky bits
 3:
 	movel	d6,d0		| put the ratio in d0-d1
 	movel	a0,d7		| get sign back
@@ -3896,54 +3867,17 @@ Lround$0:
 #endif /* L_float || L_sf_common */
 
 #if defined (L_float) || defined (L_sf_neg)
-#ifdef L_sf_neg
-Lf$infty:		jmp	SYM (__sf_infty)
-Lf$inop:		jmp	SYM (__sf_inop)
-#endif
-
 |=============================================================================
 |                             __negsf2
 |=============================================================================
 
-| This is trivial and could be shorter if we didn't bother checking for NaN '
-| and +/-INFINITY.
-
 | float __negsf2(float);
+| Negation flips the sign bit, of zeros, infinities and NaNs as well.
 	FUNC(__negsf2)
 SYM (__negsf2):
-#ifndef __mcoldfire__
-	link	a6,IMM (0)
-	moveml	d2-d7,sp@-
-#else
-	link	a6,IMM (-24)
-	moveml	d2-d7,sp@
-#endif
-	moveq	IMM (NEGATE),d5
-	movel	a6@(8),d0	| get number to negate in d0
+	movel	sp@(4),d0	| get number to negate in d0
 	bchg	IMM (31),d0	| negate
-	movel	d0,d1		| make a positive copy
-	bclr	IMM (31),d1	|
-	tstl	d1		| check for zero
-	beq	2f		| if zero (either sign) return +zero
-	cmpl	IMM (INFINITY),d1 | compare to +INFINITY
-	blt	1f		|
-	bhi	Lf$inop		| if larger (fraction not zero) is NaN
-	movel	d0,d7		| else get sign and return INFINITY
-	andl	IMM (0x80000000),d7
-	bra	Lf$infty		
-1:	PICLEA	SYM (_fpCCR),a0
-	movew	IMM (0),a0@
-#ifndef __mcoldfire__
-	moveml	sp@+,d2-d7
-#else
-	moveml	sp@,d2-d7
-	| XXX if frame pointer is ever removed, stack pointer must
-	| be adjusted here.
-#endif
-	unlk	a6
 	rts
-2:	bclr	IMM (31),d0
-	bra	1b
 #endif /* L_float || L_sf_neg */
 
 #if defined (L_float) || defined (L_sf_cmp)
