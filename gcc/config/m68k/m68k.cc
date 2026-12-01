@@ -846,6 +846,14 @@ m68k_option_override (void)
   if (!OPTION_SET_P (flag_dep_fusion))
     flag_dep_fusion = 0;
 
+  /* A call costs the 68k much more than the few instructions that the
+     default early-inlining limit allows: the arguments go through memory
+     and the callee saves its own registers.  Inline larger callees early,
+     before the IPA passes, when optimizing for speed.  */
+  if (optimize >= 2 && !optimize_size)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 param_early_inlining_insns, 160);
+
   SUBTARGET_OVERRIDE_OPTIONS;
 
   /* Setup scheduling options.  */
