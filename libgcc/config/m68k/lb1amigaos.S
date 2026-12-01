@@ -1,4 +1,5 @@
-/* The 68000's 32-bit multiply and divide helpers for AmigaOS.
+/* The 68000's 32-bit multiply and divide helpers, and the soft-float
+   compares, for AmigaOS.
    Copyright (C) 2026 Free Software Foundation, Inc.
 
 This file is part of GCC.
@@ -229,3 +230,209 @@ SYM (__amigaos_divmodsi4):
 	moveml	sp@(4), d0/d1
 	jmp	SYM (__divmodsi_internal)
 #endif /* L_amigaos_divmodsi4 */
+
+/* The soft-float compares, on the bits: lb1sf68.S's go through
+   __cmpdf2_internal, in the object of its arithmetic.  IEEE numbers order
+   like sign-magnitude integers; +0 and -0 are equal, and a NaN is unordered:
+   __eqdf2 and __nedf2 return nonzero, __ltdf2, __ledf2 and __cmpdf2 1,
+   __gtdf2 and __gedf2 -1, so that ==, <, <=, > and >= are false.  The ==
+   compares are an object of their own, the ordered ones another.  */
+
+#ifdef L_amigaos_eqdf2
+/* int __eqdf2 (double x, double y), and __nedf2: 0 if x == y.  */
+	.text
+	FUNC (__eqdf2)
+	FUNC (__nedf2)
+	.globl	SYM (__eqdf2), SYM (__nedf2)
+	.weak	SYM (__eqdf2), SYM (__nedf2)
+SYM (__eqdf2):
+SYM (__nedf2):
+	movel	sp@(4), d0
+	movel	sp@(8), d1
+	cmpl	sp@(12), d0
+	jne	2f
+	cmpl	sp@(16), d1
+	jne	2f
+/* The same bits: equal, unless a NaN.  */
+	addl	d0, d0		| without the sign
+	cmpl	IMM (0xffe00000), d0
+	jcs	1f
+	jhi	3f
+	tstl	d1
+	jne	3f
+1:	moveq	IMM (0), d0
+	rts
+/* Different bits: equal only if they are +0 and -0.  */
+2:	orl	sp@(12), d0
+	addl	d0, d0
+	orl	sp@(16), d1
+	orl	d1, d0
+3:	rts
+#endif /* L_amigaos_eqdf2 */
+
+#ifdef L_amigaos_ledf2
+/* int __ledf2 (double x, double y), and __ltdf2, __cmpdf2, __gedf2 and
+   __gtdf2: < 0 if x < y, 0 if x == y, > 0 if x > y.  a1 holds the result if
+   unordered, 1 for __cmpdf2 as for __ledf2.  */
+	.text
+	FUNC (__gedf2)
+	FUNC (__gtdf2)
+	FUNC (__ledf2)
+	FUNC (__ltdf2)
+	FUNC (__cmpdf2)
+	.globl	SYM (__gedf2), SYM (__gtdf2), SYM (__ledf2), SYM (__ltdf2)
+	.globl	SYM (__cmpdf2)
+	.weak	SYM (__gedf2), SYM (__gtdf2), SYM (__ledf2), SYM (__ltdf2)
+	.weak	SYM (__cmpdf2)
+SYM (__gedf2):
+SYM (__gtdf2):
+	moveaw	IMM (-1), a1
+	jra	1f
+SYM (__ledf2):
+SYM (__ltdf2):
+SYM (__cmpdf2):
+	moveaw	IMM (1), a1
+1:	movel	sp@(4), d0	| the high word of x
+	movel	d0, d1
+	addl	d1, d1		| without the sign
+	cmpl	IMM (0xffe00000), d1
+	jcs	2f		| finite
+	jhi	9f		| NaN
+	tstl	sp@(8)
+	jne	9f		| NaN, else an infinity
+2:	movel	sp@(12), d1	| the high word of y
+	movel	d1, a0
+	addl	d1, d1
+	cmpl	IMM (0xffe00000), d1
+	jcs	3f
+	jhi	9f
+	tstl	sp@(16)
+	jne	9f
+3:	movel	a0, d1
+	tstl	d0
+	jmi	5f
+	tstl	d1
+	jmi	6f
+/* Both positive: they order as the integers.  */
+	cmpl	d1, d0
+	jne	4f
+	movel	sp@(8), d0
+	cmpl	sp@(16), d0
+4:	jhi	7f
+	jcs	8f
+	moveq	IMM (0), d0
+	rts
+/* Both negative: they order as the integers, reversed.  */
+5:	tstl	d1
+	jpl	6f
+	cmpl	d1, d0
+	jne	4f
+	movel	sp@(8), d0
+	cmpl	sp@(16), d0
+4:	jhi	8f
+	jcs	7f
+	moveq	IMM (0), d0
+	rts
+/* Different signs: the negative one is less, unless both are zeros.  */
+6:	orl	d1, d0
+	addl	d0, d0
+	orl	sp@(8), d0
+	orl	sp@(16), d0
+	jeq	10f
+	tstl	sp@(4)
+	jmi	8f
+7:	moveq	IMM (1), d0
+	rts
+8:	moveq	IMM (-1), d0
+	rts
+9:	movel	a1, d0
+10:	rts
+#endif /* L_amigaos_ledf2 */
+
+#ifdef L_amigaos_eqsf2
+/* int __eqsf2 (float x, float y), and __nesf2: 0 if x == y.  */
+	.text
+	FUNC (__eqsf2)
+	FUNC (__nesf2)
+	.globl	SYM (__eqsf2), SYM (__nesf2)
+	.weak	SYM (__eqsf2), SYM (__nesf2)
+SYM (__eqsf2):
+SYM (__nesf2):
+	movel	sp@(4), d0
+	cmpl	sp@(8), d0
+	jne	2f
+/* The same bits: equal, unless a NaN.  */
+	addl	d0, d0		| without the sign
+	cmpl	IMM (0xff000000), d0
+	jhi	1f
+	moveq	IMM (0), d0
+1:	rts
+/* Different bits: equal only if they are +0 and -0.  */
+2:	orl	sp@(8), d0
+	addl	d0, d0
+	rts
+#endif /* L_amigaos_eqsf2 */
+
+#ifdef L_amigaos_lesf2
+/* int __lesf2 (float x, float y), and __ltsf2, __cmpsf2, __gesf2 and
+   __gtsf2, as __ledf2.  */
+	.text
+	FUNC (__gesf2)
+	FUNC (__gtsf2)
+	FUNC (__lesf2)
+	FUNC (__ltsf2)
+	FUNC (__cmpsf2)
+	.globl	SYM (__gesf2), SYM (__gtsf2), SYM (__lesf2), SYM (__ltsf2)
+	.globl	SYM (__cmpsf2)
+	.weak	SYM (__gesf2), SYM (__gtsf2), SYM (__lesf2), SYM (__ltsf2)
+	.weak	SYM (__cmpsf2)
+SYM (__gesf2):
+SYM (__gtsf2):
+	moveaw	IMM (-1), a1
+	jra	1f
+SYM (__lesf2):
+SYM (__ltsf2):
+SYM (__cmpsf2):
+	moveaw	IMM (1), a1
+1:	movel	sp@(4), d0
+	movel	d0, d1
+	addl	d1, d1		| without the sign
+	cmpl	IMM (0xff000000), d1
+	jhi	9f		| NaN
+	movel	sp@(8), d1
+	movel	d1, a0
+	addl	d1, d1
+	cmpl	IMM (0xff000000), d1
+	jhi	9f
+	movel	a0, d1
+	tstl	d0
+	jmi	5f
+	tstl	d1
+	jmi	6f
+/* Both positive: they order as the integers.  */
+	cmpl	d1, d0
+	jhi	7f
+	jcs	8f
+	moveq	IMM (0), d0
+	rts
+/* Both negative: they order as the integers, reversed.  */
+5:	tstl	d1
+	jpl	6f
+	cmpl	d1, d0
+	jhi	8f
+	jcs	7f
+	moveq	IMM (0), d0
+	rts
+/* Different signs: the negative one is less, unless both are zeros.  */
+6:	orl	d1, d0
+	addl	d0, d0
+	jeq	10f
+	tstl	sp@(4)
+	jmi	8f
+7:	moveq	IMM (1), d0
+	rts
+8:	moveq	IMM (-1), d0
+	rts
+9:	movel	a1, d0
+10:	rts
+#endif /* L_amigaos_lesf2 */

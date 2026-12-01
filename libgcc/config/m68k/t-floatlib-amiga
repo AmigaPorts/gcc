@@ -1,9 +1,11 @@
-# The 68000's 32-bit multiply and divide, for programs without a C library:
-# the C libraries define them too, and come first on the link line.
+# The 68000's 32-bit multiply and divide, and the soft-float compares, weak:
+# a C library may define them too, and comes first on the link line.  The
+# soft-float arithmetic is the C libraries'.
 LIB1ASMSRC = m68k/lb1amigaos.S
 LIB1ASMFUNCS = _mulsi3 _amigaos_udivmodsi _amigaos_divmodsi \
 	_amigaos_udivsi3 _amigaos_umodsi3 _amigaos_divsi3 _amigaos_modsi3 \
-	_amigaos_udivmodsi4 _amigaos_divmodsi4
+	_amigaos_udivmodsi4 _amigaos_divmodsi4 \
+	_amigaos_eqdf2 _amigaos_ledf2 _amigaos_eqsf2 _amigaos_lesf2
 
 LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	$(srcdir)/config/m68k/fptruncdfsf2.S \
