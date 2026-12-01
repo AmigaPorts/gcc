@@ -245,11 +245,13 @@ allocate_filename_struct (struct gcov_filename *gf)
 
   /* If no prefix was specified and a prefix stip, then we assume
      relative.  */
+#ifndef __amigaos__
   if (!prefix_length && gf->strip)
     {
       gcov_prefix = ".";
       prefix_length = 1;
     }
+#endif
 
   /* Allocate and initialize the filename scratch space.  */
   if (prefix_length)
@@ -293,6 +295,26 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
             level--;
           }
     }
+
+#ifdef __amigaos__
+  /* Without GCOV_PREFIX, a name that starts with a separator is a path on
+     the build host, and on AmigaOS "/x" names the parent directory.  Keep
+     what GCOV_PREFIX_STRIP leaves, or else only the file name, in the
+     current directory.  */
+  if (!gf->prefix && IS_DIR_SEPARATOR (*fname))
+    {
+      if (gf->strip > 0)
+	while (IS_DIR_SEPARATOR (*fname))
+	  fname++;
+      else
+	{
+	  const char *base = fname + strlen (fname);
+	  while (!IS_DIR_SEPARATOR (base[-1]))
+	    base--;
+	  fname = base;
+	}
+    }
+#endif
 
   /* Update complete filename with stripped original. */
   if (gf->prefix)

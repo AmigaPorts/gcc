@@ -511,7 +511,7 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
   "%{mcrt=clib2:%(lib_clib2)} " \
   "%{mcrt=newlib:%(lib_newlib)} " \
   "%{!mcrt=*:%{!noixemul:%(lib_newlib)}} " \
-  "%{fprofile-arcs|fprofile-generate*|coverage:-lgcov} " \
+  "%{fprofile-arcs|fcondition-coverage|fpath-coverage|fprofile-generate*|coverage:-lgcov} " \
   "-lamiga -lgcc "\
   __LATOMIC__ \
   __LPTHREAD__ \
