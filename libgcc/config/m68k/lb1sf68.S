@@ -672,13 +672,17 @@ SYM (__modsi3):
    assembles them one entry point per object instead, so that a program
    links only those it calls: _df_add has __adddf3 and __subdf3, _df_mul,
    _df_div, _df_neg and _df_cmp the others, and _df_common the exits and
-   the rounding they share.  _float and _sf_* are the same for float.  */
-#if defined (L_df_common) || defined (L_df_add) || defined (L_df_mul) \
-    || defined (L_df_div) || defined (L_df_neg) || defined (L_df_cmp)
+   the rounding they share.  _float and _sf_* are the same for float.
+   They return their results in d0 and d1, so the multilibs for the 68881
+   leave them empty, as fpextendsfdf2.S: their callers expect fp0.  */
+#if (defined (L_df_common) || defined (L_df_add) || defined (L_df_mul) \
+     || defined (L_df_div) || defined (L_df_neg) || defined (L_df_cmp)) \
+    && !defined (__HAVE_68881__)
 #define L_double_part
 #endif
-#if defined (L_sf_common) || defined (L_sf_add) || defined (L_sf_mul) \
-    || defined (L_sf_div) || defined (L_sf_neg) || defined (L_sf_cmp)
+#if (defined (L_sf_common) || defined (L_sf_add) || defined (L_sf_mul) \
+     || defined (L_sf_div) || defined (L_sf_neg) || defined (L_sf_cmp)) \
+    && !defined (__HAVE_68881__)
 #define L_float_part
 #endif
 
