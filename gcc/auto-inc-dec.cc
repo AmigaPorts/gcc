@@ -37,6 +37,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "dbgcnt.h"
 #include "print-rtl.h"
 #include "valtrack.h"
+#include "rtl-iter.h"
 
 /* This pass was originally removed from flow.c. However there is
    almost nothing that remains of that code.
@@ -1666,6 +1667,430 @@ merge_in_block (int max_reg, basic_block bb)
     }
 }
 
+/* Post-increment chains.
+
+   Unrolled code often accesses consecutive memory through one pointer
+   with constant offsets and then advances the pointer once:
+
+	*(B)	   ...
+	*(B + 1)   ...
+	B = B + 3
+	*(B - 1)   ...
+
+   The accesses cover [B, B + 3) in program order, so each one can use
+   (post_inc B) and the add is not necessary:
+
+	*(B++)  *(B++)  *(B++)
+
+   The pass above combines one access with one increment only, so it
+   cannot do this.  The code below finds such chains within one basic
+   block before the main pass runs.  It changes the code only when the
+   target wants post-increment addresses for the accesses and they cost
+   less than the original addresses and the add together.  On the
+   m68k, for example, (An)+ costs no more than d16(An), and on the 68000
+   it is faster.
+
+   A copy X = B between the accesses, which keeps the old pointer for
+   use after a loop, is moved before the chain if it comes before the
+   add, or after the chain if it comes after the add, so that it copies
+   the same value.  */
+
+/* One insn of a chain: a memory access through the base register, or a
+   copy of the base register to another pseudo.  */
+
+struct chain_access
+{
+  rtx_insn *insn;
+  rtx *mem_loc;
+  HOST_WIDE_INT offset;
+  HOST_WIDE_INT size;
+  bool store;
+  bool copy;
+};
+
+/* The largest increment, the largest number of insns in a chain, and
+   the largest number of insns that one scan looks at.  */
+#define CHAIN_MAX_INC 64
+#define CHAIN_MAX_ACCESSES 32
+#define CHAIN_SCAN_LIMIT 128
+
+/* Callback for note_stores: set DATA[1] if the store destination is
+   the MEM in DATA[0].  */
+
+static void
+chain_note_store (rtx dest, const_rtx, void *data)
+{
+  rtx *mem = (rtx *) data;
+  if (dest == mem[0])
+    mem[1] = dest;
+}
+
+/* Return true if INSN refers to the pseudo B only as the base of one
+   MEM address B or B + const, or if INSN copies B to another pseudo.
+   Fill in ACC in this case.  */
+
+static bool
+chain_parse_access (rtx_insn *insn, rtx b, chain_access *acc)
+{
+  if (!NONJUMP_INSN_P (insn))
+    return false;
+  rtx pat = PATTERN (insn);
+  if (GET_CODE (pat) == USE || GET_CODE (pat) == CLOBBER
+      || asm_noperands (pat) >= 0)
+    return false;
+
+  if (GET_CODE (pat) == SET
+      && REG_P (SET_SRC (pat)) && REGNO (SET_SRC (pat)) == REGNO (b)
+      && REG_P (SET_DEST (pat)) && !HARD_REGISTER_P (SET_DEST (pat))
+      && REGNO (SET_DEST (pat)) != REGNO (b))
+    {
+      acc->insn = insn;
+      acc->mem_loc = NULL;
+      acc->offset = acc->size = 0;
+      acc->store = false;
+      acc->copy = true;
+      return true;
+    }
+
+  /* B must occur once only, so the insn does not set B, does not use
+     its value in another way and has no other MEM through B.  */
+  int uses = 0;
+  subrtx_iterator::array_type regs;
+  FOR_EACH_SUBRTX (iter, regs, pat, NONCONST)
+    if (REG_P (*iter) && REGNO (*iter) == REGNO (b))
+      uses++;
+  if (uses != 1)
+    return false;
+
+  rtx *mem_loc = NULL;
+  subrtx_ptr_iterator::array_type array;
+  FOR_EACH_SUBRTX_PTR (iter, array, &PATTERN (insn), NONCONST)
+    {
+      rtx x = **iter;
+      if (MEM_P (x) && reg_mentioned_p (b, XEXP (x, 0)))
+	{
+	  mem_loc = *iter;
+	  break;
+	}
+    }
+  if (!mem_loc)
+    return false;
+
+  rtx mem = *mem_loc;
+  if (MEM_VOLATILE_P (mem)
+      || !ADDR_SPACE_GENERIC_P (MEM_ADDR_SPACE (mem)))
+    return false;
+  HOST_WIDE_INT size;
+  if (!GET_MODE_SIZE (GET_MODE (mem)).is_constant (&size) || size <= 0)
+    return false;
+
+  rtx addr = XEXP (mem, 0);
+  HOST_WIDE_INT offset = 0;
+  if (GET_CODE (addr) == PLUS && CONST_INT_P (XEXP (addr, 1)))
+    {
+      offset = INTVAL (XEXP (addr, 1));
+      addr = XEXP (addr, 0);
+    }
+  if (!REG_P (addr) || REGNO (addr) != REGNO (b))
+    return false;
+
+  rtx store[2] = { mem, NULL_RTX };
+  note_stores (insn, chain_note_store, store);
+
+  acc->insn = insn;
+  acc->mem_loc = mem_loc;
+  acc->offset = offset;
+  acc->size = size;
+  acc->store = store[1] != NULL_RTX;
+  acc->copy = false;
+  return true;
+}
+
+/* Collect the accesses through B and the copies of B next to the
+   increment INC_INSN, in the direction FORWARD, into ACCS.  Stop at the
+   first insn that refers to B in another way.  */
+
+static void
+chain_collect (rtx_insn *inc_insn, rtx b, bool forward,
+	       auto_vec<chain_access> &accs)
+{
+  basic_block bb = BLOCK_FOR_INSN (inc_insn);
+  rtx_insn *stop = forward ? BB_END (bb) : BB_HEAD (bb);
+  int scanned = 0;
+
+  for (rtx_insn *insn = inc_insn; insn != stop; )
+    {
+      insn = forward ? NEXT_INSN (insn) : PREV_INSN (insn);
+      if (!NONDEBUG_INSN_P (insn))
+	continue;
+      if (++scanned > CHAIN_SCAN_LIMIT)
+	return;
+      if (!reg_mentioned_p (b, PATTERN (insn)))
+	{
+	  /* Calls and jumps cannot refer to a pseudo implicitly, but
+	     do not go past them anyway.  */
+	  if (CALL_P (insn) || JUMP_P (insn))
+	    return;
+	  continue;
+	}
+      chain_access acc;
+      if (!chain_parse_access (insn, b, &acc)
+	  || accs.length () >= CHAIN_MAX_ACCESSES)
+	return;
+      accs.safe_push (acc);
+    }
+}
+
+/* Return true if no nondebug insn from FROM up to and including TO
+   refers to the register X.  */
+
+static bool
+chain_reg_unused_between (rtx x, rtx_insn *from, rtx_insn *to)
+{
+  for (rtx_insn *insn = from; ; insn = NEXT_INSN (insn))
+    {
+      if (NONDEBUG_INSN_P (insn) && reg_overlap_mentioned_p (x, PATTERN (insn)))
+	return false;
+      if (insn == to)
+	return true;
+    }
+}
+
+/* X has another value after FROM and before TO than it had before the
+   change.  Reset the debug insns in this range that refer to X, and
+   remove the REG_EQUAL and REG_EQUIV notes that refer to X.  */
+
+static void
+chain_fixup_range (rtx x, rtx_insn *from, rtx_insn *to)
+{
+  for (rtx_insn *insn = NEXT_INSN (from); insn != to; insn = NEXT_INSN (insn))
+    if (DEBUG_BIND_INSN_P (insn))
+      {
+	if (reg_mentioned_p (x, INSN_VAR_LOCATION_LOC (insn)))
+	  {
+	    INSN_VAR_LOCATION_LOC (insn) = gen_rtx_UNKNOWN_VAR_LOC ();
+	    df_insn_rescan_debug_internal (insn);
+	  }
+      }
+    else if (INSN_P (insn))
+      {
+	rtx note, next;
+	for (note = REG_NOTES (insn); note; note = next)
+	  {
+	    next = XEXP (note, 1);
+	    if ((REG_NOTE_KIND (note) == REG_EQUAL
+		 || REG_NOTE_KIND (note) == REG_EQUIV)
+		&& reg_mentioned_p (x, XEXP (note, 0)))
+	      remove_note (insn, note);
+	  }
+      }
+}
+
+/* Try to turn the increment INC_INSN and the accesses next to it into
+   a post-increment chain.  Return true on success.  */
+
+static bool
+try_post_inc_chain (rtx_insn *inc_insn)
+{
+  rtx set = PATTERN (inc_insn);
+  if (GET_CODE (set) != SET)
+    return false;
+  rtx b = SET_DEST (set);
+  rtx src = SET_SRC (set);
+  if (!REG_P (b) || HARD_REGISTER_P (b) || GET_MODE (b) != Pmode
+      || GET_CODE (src) != PLUS || XEXP (src, 0) != b
+      || !CONST_INT_P (XEXP (src, 1)))
+    return false;
+  HOST_WIDE_INT n = INTVAL (XEXP (src, 1));
+  if (n <= 0 || n > CHAIN_MAX_INC)
+    return false;
+
+  /* BEFORE is in reverse program order, AFTER in program order.  */
+  auto_vec<chain_access> before, after;
+  chain_collect (inc_insn, b, false, before);
+  chain_collect (inc_insn, b, true, after);
+
+  /* The indexes of the accesses, without the copies.  */
+  auto_vec<unsigned int> bi, ai;
+  for (unsigned int i = 0; i < before.length (); i++)
+    if (!before[i].copy)
+      bi.safe_push (i);
+  for (unsigned int i = 0; i < after.length (); i++)
+    if (!after[i].copy)
+      ai.safe_push (i);
+  if (bi.length () + ai.length () < 2)
+    return false;
+
+  /* The chain is the last K accesses before the increment and the
+     first M accesses after it.  The accesses between the start of the
+     chain and the increment must all be in the chain, because B
+     changes at each of them.  For the same reason the accesses after
+     the increment must be a prefix.  Each access must be at the sum of
+     the sizes of the accesses before it, relative to the value of B
+     before the increment, and the sizes must add up to N.  */
+  unsigned int k, m = 0;
+  for (k = bi.length (); ; k--)
+    {
+      HOST_WIDE_INT pos = 0;
+      bool ok = true;
+      for (unsigned int i = k; i-- > 0 && ok; )
+	{
+	  ok = before[bi[i]].offset == pos;
+	  pos += before[bi[i]].size;
+	}
+      for (m = 0; ok && pos < n && m < ai.length (); m++)
+	{
+	  ok = after[ai[m]].offset + n == pos;
+	  pos += after[ai[m]].size;
+	}
+      if (ok && pos == n && k + m >= 2)
+	break;
+      if (k == 0)
+	return false;
+    }
+
+  auto_vec<chain_access> chain;
+  for (unsigned int i = k; i-- > 0; )
+    chain.safe_push (before[bi[i]]);
+  for (unsigned int i = 0; i < m; i++)
+    chain.safe_push (after[ai[i]]);
+
+  /* B has another value from the start of the chain (or the increment,
+     if the chain starts after it) to the later of the increment and the
+     end of the chain.  The copies of B in this range must move out of
+     it, before the chain if they come before the increment, after the
+     chain if they come after it.  The register that they set must not
+     be used on the way.  */
+  rtx_insn *first = k > 0 ? chain[0].insn : inc_insn;
+  rtx_insn *last = m > 0 ? chain.last ().insn : inc_insn;
+  auto_vec<rtx_insn *> copies_up, copies_down;
+  if (k > 0)
+    for (unsigned int i = 0; i < bi[k - 1]; i++)
+      if (before[i].copy)
+	{
+	  rtx_insn *copy = before[i].insn;
+	  rtx x = SET_DEST (PATTERN (copy));
+	  if (!chain_reg_unused_between (x, first, PREV_INSN (copy)))
+	    return false;
+	  copies_up.safe_push (copy);
+	}
+  if (m > 0)
+    for (unsigned int i = 0; i < ai[m - 1]; i++)
+      if (after[i].copy)
+	{
+	  rtx_insn *copy = after[i].insn;
+	  rtx x = SET_DEST (PATTERN (copy));
+	  if (!chain_reg_unused_between (x, NEXT_INSN (copy), last))
+	    return false;
+	  copies_down.safe_push (copy);
+	}
+
+  /* Profitability: the target must want post-increment addresses for
+     these accesses, and the post-increment addresses must cost less
+     than the original addresses and the add together.  */
+  bool speed = optimize_bb_for_speed_p (BLOCK_FOR_INSN (inc_insn));
+  rtx post_inc = gen_rtx_POST_INC (Pmode, b);
+  int old_cost = 0, new_cost = 0;
+  for (chain_access &acc : chain)
+    {
+      rtx mem = *acc.mem_loc;
+      machine_mode mode = GET_MODE (mem);
+      if (acc.store ? !USE_STORE_POST_INCREMENT (mode)
+	  : !USE_LOAD_POST_INCREMENT (mode))
+	return false;
+      old_cost += address_cost (XEXP (mem, 0), mode,
+				MEM_ADDR_SPACE (mem), speed);
+      new_cost += address_cost (post_inc, mode, MEM_ADDR_SPACE (mem), speed);
+    }
+  old_cost += set_rtx_cost (PATTERN (inc_insn), speed);
+  if (dump_file)
+    fprintf (dump_file, "post-inc chain: inc insn %d, %u accesses, "
+	     "%u copies moved, cost %d -> %d\n", INSN_UID (inc_insn),
+	     chain.length (), copies_up.length () + copies_down.length (),
+	     old_cost, new_cost);
+  if (new_cost >= old_cost)
+    return false;
+
+  for (chain_access &acc : chain)
+    {
+      rtx new_mem = replace_equiv_address_nv (*acc.mem_loc,
+					      gen_rtx_POST_INC (Pmode, b));
+      validate_change (acc.insn, acc.mem_loc, new_mem, 1);
+    }
+  if (!apply_change_group ())
+    {
+      if (dump_file)
+	fprintf (dump_file, "post-inc chain: validation failure\n");
+      return false;
+    }
+
+  /* Move the copies.  A copied register now gets its value earlier or
+     later than before, so fix up the insns that refer to it on the
+     way.  */
+  for (rtx_insn *copy : copies_up)
+    {
+      chain_fixup_range (SET_DEST (PATTERN (copy)),
+			       PREV_INSN (first), copy);
+      reorder_insns (copy, copy, PREV_INSN (first));
+      first = copy;
+    }
+  for (rtx_insn *copy : copies_down)
+    {
+      chain_fixup_range (SET_DEST (PATTERN (copy)), copy,
+			       NEXT_INSN (last));
+      reorder_insns (copy, copy, last);
+      last = copy;
+    }
+
+  chain_fixup_range (b, first, last);
+
+  for (chain_access &acc : chain)
+    {
+      rtx note, next;
+      for (note = REG_NOTES (acc.insn); note; note = next)
+	{
+	  next = XEXP (note, 1);
+	  if ((REG_NOTE_KIND (note) == REG_EQUAL
+	       || REG_NOTE_KIND (note) == REG_EQUIV
+	       || REG_NOTE_KIND (note) == REG_DEAD
+	       || REG_NOTE_KIND (note) == REG_UNUSED)
+	      && reg_mentioned_p (b, XEXP (note, 0)))
+	    remove_note (acc.insn, note);
+	}
+      add_reg_note (acc.insn, REG_INC, b);
+    }
+
+  if (dump_file)
+    {
+      fprintf (dump_file, "post-inc chain: success, deleting ");
+      dump_insn_slim (dump_file, inc_insn);
+    }
+  delete_insn (inc_insn);
+  return true;
+}
+
+/* Find the post-increment chains in BB.  */
+
+static void
+post_inc_chains_in_block (basic_block bb)
+{
+  auto_vec<rtx_insn *> incs;
+  rtx_insn *insn;
+
+  FOR_BB_INSNS (bb, insn)
+    if (NONJUMP_INSN_P (insn)
+	&& GET_CODE (PATTERN (insn)) == SET
+	&& GET_CODE (SET_SRC (PATTERN (insn))) == PLUS)
+      incs.safe_push (insn);
+
+  bool changed = false;
+  for (rtx_insn *inc : incs)
+    if (try_post_inc_chain (inc))
+      changed = true;
+  if (changed)
+    df_recompute_luids (bb);
+}
+
 /* Discover auto-inc auto-dec instructions.  */
 
 namespace {
@@ -1717,6 +2142,10 @@ pass_inc_dec::execute (function *fun ATTRIBUTE_UNUSED)
     init_decision_table ();
 
   mem_tmp = gen_rtx_MEM (Pmode, NULL_RTX);
+
+  if (HAVE_POST_INCREMENT)
+    FOR_EACH_BB_FN (bb, fun)
+      post_inc_chains_in_block (bb);
 
   df_note_add_problem ();
   df_analyze ();
