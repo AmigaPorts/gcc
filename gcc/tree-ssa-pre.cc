@@ -3599,6 +3599,15 @@ do_pre_regular_insertion (basic_block block, basic_block dom,
 		 optimized for speed.  */
 	      if (num_inserts == 0 && num_const <= 1)
 		do_insertion = true;
+	      /* A conversion that does not change the value's bits costs
+		 nothing to compute again, but a PHI for it keeps one more
+		 value live across the edges and needs a copy on each edge
+		 where its arguments do not coalesce.  */
+	      if (expr->kind == NARY
+		  && CONVERT_EXPR_CODE_P (PRE_EXPR_NARY (expr)->opcode)
+		  && tree_nop_conversion_p (PRE_EXPR_NARY (expr)->type,
+					    TREE_TYPE (PRE_EXPR_NARY (expr)->op[0])))
+		do_insertion = false;
 	      if (!do_insertion)
 		{
 		  if (dump_file && (dump_flags & TDF_DETAILS))
