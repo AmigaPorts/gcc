@@ -74,5 +74,8 @@ main (void)
   dump_to (DIR2);
   rmdir (DIR2);
   rmdir (DIR1);
+  /* libnix's setenv () sets a local variable of the calling shell.  */
+  unsetenv ("GCOV_PREFIX");
+  unsetenv ("GCOV_PREFIX_STRIP");
   return failures != 0;
 }
