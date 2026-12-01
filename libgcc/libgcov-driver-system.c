@@ -94,7 +94,7 @@ gcov_error_exit (void)
 static int
 create_file_directory (char *filename)
 {
-#if !defined(TARGET_POSIX_IO) && !defined(_WIN32)
+#if !defined(TARGET_POSIX_IO) && !defined(_WIN32) && !defined(__amigaos__)
   (void) filename;
   return -1;
 #else
@@ -114,7 +114,7 @@ create_file_directory (char *filename)
 
         /* Try to make directory if it doesn't already exist.  */
         if (access (filename, F_OK) == -1
-#ifdef TARGET_POSIX_IO
+#if defined(TARGET_POSIX_IO) || defined(__amigaos__)
 	    && mkdir (filename, 0777) == -1
 #else
 #ifdef mkdir
@@ -295,6 +295,14 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
       if (HAS_DRIVE_SPEC(fname))
 	fname += 2;
 
+#ifdef __amigaos__
+      /* "RAM:" followed by "/x" names the parent of RAM:'s root.  After a
+	 device or an assign the file name follows without a separator.  */
+      if (gf->prefix[strlen (gf->prefix) - 1] == ':')
+	while (IS_DIR_SEPARATOR (*fname))
+	  fname++;
+      else
+#endif
       if (!IS_DIR_SEPARATOR (*fname))
 	append_slash = 1;
     }

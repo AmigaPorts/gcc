@@ -55,6 +55,9 @@ void __gcov_init (struct gcov_info *p __attribute__ ((unused))) {}
 #include <fcntl.h>
 #include <sys/locking.h>
 #include <sys/stat.h>
+#elif defined(__amigaos__)
+/* mkdir () for create_file_directory ().  */
+#include <sys/stat.h>
 #endif
 
 #if HAVE_SYS_MMAN_H
