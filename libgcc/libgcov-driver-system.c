@@ -275,6 +275,27 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
   int append_slash = 0;
   const char *fname = gi_ptr->filename;
 
+#ifdef GCOV_AMIGAOS_PATHS
+  /* A name that starts with a separator, or with a drive letter, ':' and a
+     separator, is a path on the build host.  Tell its kind before
+     GCOV_PREFIX_STRIP counts directories, which a Windows path also
+     separates with a backslash: 1 for /home/me/x.gcda, 2 for C:\me\x.gcda
+     and for a path that starts with a backslash, such as the UNC path
+     \\server\share\x.gcda.  */
+  int host_path = 0;
+  if (IS_DIR_SEPARATOR (*fname))
+    host_path = 1;
+  else if (*fname == '\\'
+	   || (((fname[0] >= 'A' && fname[0] <= 'Z')
+		|| (fname[0] >= 'a' && fname[0] <= 'z'))
+	       && fname[1] == ':' && (fname[2] == '/' || fname[2] == '\\')))
+    host_path = 2;
+#define GCOV_HOST_SEPARATOR(c) \
+  (IS_DIR_SEPARATOR (c) || (host_path == 2 && (c) == '\\'))
+#else
+#define GCOV_HOST_SEPARATOR(c) IS_DIR_SEPARATOR (c)
+#endif
+
   /* Build relocated filename, stripping off leading
      directories from the initial filename if requested. */
   if (gf->strip > 0)
@@ -283,13 +304,18 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
       int level;
 
       /* Remove a leading separator, without counting it.  */
-      if (IS_DIR_SEPARATOR (*probe))
+      if (GCOV_HOST_SEPARATOR (*probe))
 	probe++;
+#ifdef GCOV_AMIGAOS_PATHS
+      /* And the second one of a UNC path.  */
+      if (host_path == 2 && GCOV_HOST_SEPARATOR (*probe))
+	probe++;
+#endif
 
       /* Skip selected directory levels.  If we fall off the end, we
 	 keep the final part.  */
       for (level = gf->strip; *probe && level; probe++)
-        if (IS_DIR_SEPARATOR (*probe))
+        if (GCOV_HOST_SEPARATOR (*probe))
           {
             fname = probe;
             level--;
@@ -297,27 +323,17 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
     }
 
 #ifdef GCOV_AMIGAOS_PATHS
-  /* A name that starts with a separator, or with a drive letter, ':' and a
-     separator, is a path on the build host: "/home/me/x.gcda" names
-     home/me/x.gcda in the parent of the current directory, and
-     "C:/Users/me/x.gcda" the parent of the C: assign.  Keep the whole path
-     as a relative hierarchy, below GCOV_PREFIX or else the current
-     directory, as GCOV_PREFIX=. does elsewhere: two objects with the same
-     file name in different directories stay apart, and every component is
-     as short as on the host.  GCOV_PREFIX_STRIP has removed what it was
-     asked to.  */
-  int host_path = 0;
-  if (IS_DIR_SEPARATOR (*fname) || *fname == '\\')
-    host_path = 1;
-  else if (((fname[0] >= 'A' && fname[0] <= 'Z')
-	    || (fname[0] >= 'a' && fname[0] <= 'z'))
-	   && fname[1] == ':' && (fname[2] == '/' || fname[2] == '\\'))
-    {
-      host_path = 2;
-      fname += 2;
-    }
+  /* On AmigaOS "/home/me/x.gcda" names home/me/x.gcda in the parent of the
+     current directory, and "C:/Users/me/x.gcda" the parent of the C:
+     assign.  Keep the whole host path as a relative hierarchy, below
+     GCOV_PREFIX or else the current directory, as GCOV_PREFIX=. does
+     elsewhere: two objects with the same file name in different
+     directories stay apart, and every component is as short as on the
+     host.  A drive letter stays as a directory of its own, so that the same
+     path on two drives does not give the same file.  GCOV_PREFIX_STRIP has
+     removed what it was asked to.  */
   if (host_path)
-    while (IS_DIR_SEPARATOR (*fname) || *fname == '\\')
+    while (GCOV_HOST_SEPARATOR (*fname))
       fname++;
 #endif
 
@@ -359,21 +375,26 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
   /* "." and ".." are ordinary names on AmigaOS, and the build host's path
      can hold them: DejaGnu links "-o ./x.exe".  Drop the first, and let the
      second take the directory before it along.  A Windows path separates
-     with '\\' as well.  */
+     with a backslash as well, and its drive "C:" becomes the directory
+     "C".  */
   if (host_path)
     {
       char *start = gf->filename + prefix_length + append_slash;
       char *w = start;
       const char *r = start;
+      int first = 1;
 
       while (*r != '\0')
 	{
 	  const char *e = r;
 	  size_t n;
 
-	  while (*e != '\0' && *e != '/' && !(host_path == 2 && *e == '\\'))
+	  while (*e != '\0' && !GCOV_HOST_SEPARATOR (*e))
 	    e++;
 	  n = e - r;
+	  if (first && host_path == 2 && n == 2 && r[1] == ':')
+	    n = 1;
+	  first = 0;
 	  if (n == 2 && r[0] == '.' && r[1] == '.')
 	    {
 	      while (w > start && w[-1] != '/')
