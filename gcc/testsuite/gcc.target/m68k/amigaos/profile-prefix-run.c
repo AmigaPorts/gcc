@@ -2,16 +2,20 @@
 /* { dg-options "-O2 -fprofile-generate" } */
 /* { dg-skip-if "no setenv or mkdir in nix13" { *-*-* } { "-mcrt=nix13" } { "" } } */
 
-/* libgcov on AmigaOS.  GCOV_PREFIX_STRIP keeps only the data file name.
+/* libgcov on AmigaOS.  With GCOV_PREFIX_STRIP, only the data file name:
    - GCOV_PREFIX "T:": the file is T:<name>.gcda.  "T:/<name>.gcda" would
      name the parent of T:.
-   - GCOV_PREFIX "T:gcc-gcov-prefix/sub": both directories are made.  */
+   - GCOV_PREFIX "T:gcc-gcov-prefix/sub": both directories are made.
+   Without GCOV_PREFIX_STRIP:
+   - GCOV_PREFIX "T:gcc-gcov-prefix/": the build host's path follows the
+     prefix with one separator, not two, as a hierarchy below it.  */
 
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "profile-find.h"
 
 #define DIR1 "T:gcc-gcov-prefix"
 #define DIR2 DIR1 "/sub"
@@ -73,6 +77,30 @@ main (void)
   __gcov_reset ();
   dump_to (DIR2);
   rmdir (DIR2);
+
+  {
+    char path[512];
+
+    unsetenv ("GCOV_PREFIX_STRIP");
+    setenv ("GCOV_PREFIX", DIR1 "/", 1);
+    __gcov_reset ();
+    __gcov_dump ();
+    if (!profile_find (DIR1, "profile-prefix-run", path, sizeof path, 0))
+      {
+	printf ("FAIL: no data file below " DIR1 "\n");
+	failures++;
+      }
+    else
+      {
+	if (strncmp (path, DIR1 "/", sizeof DIR1) != 0
+	    || strstr (path, "//") != NULL)
+	  {
+	    printf ("FAIL: %s\n", path);
+	    failures++;
+	  }
+	profile_remove (path, DIR1);
+      }
+  }
   rmdir (DIR1);
   /* libnix's setenv () sets a local variable of the calling shell.  */
   unsetenv ("GCOV_PREFIX");
