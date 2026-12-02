@@ -1736,7 +1736,11 @@ chain_parse_access (rtx_insn *insn, rtx b, chain_access *acc)
     return false;
   rtx pat = PATTERN (insn);
   if (GET_CODE (pat) == USE || GET_CODE (pat) == CLOBBER
-      || asm_noperands (pat) >= 0)
+      || GET_CODE (pat) == COND_EXEC || asm_noperands (pat) >= 0)
+    return false;
+  /* An access that can throw ends the block, and the handler must see
+     the value of B and of its copies that the original code gave.  */
+  if (can_throw_internal (insn))
     return false;
 
   if (GET_CODE (pat) == SET
@@ -1757,8 +1761,17 @@ chain_parse_access (rtx_insn *insn, rtx b, chain_access *acc)
   int uses = 0;
   subrtx_iterator::array_type regs;
   FOR_EACH_SUBRTX (iter, regs, pat, NONCONST)
-    if (REG_P (*iter) && REGNO (*iter) == REGNO (b))
-      uses++;
+    {
+      const_rtx x = *iter;
+      if (REG_P (x) && REGNO (x) == REGNO (b))
+	uses++;
+      /* Bit-field patterns can want offsettable MEMs, and find_mem
+	 leaves these MEMs alone as well.  */
+      else if ((GET_CODE (x) == ZERO_EXTRACT || GET_CODE (x) == SIGN_EXTRACT)
+	       && MEM_P (XEXP (x, 0))
+	       && reg_mentioned_p (b, XEXP (XEXP (x, 0), 0)))
+	return false;
+    }
   if (uses != 1)
     return false;
 
@@ -2026,9 +2039,11 @@ try_post_inc_chain (rtx_insn *inc_insn)
 
   /* Move the copies.  A copied register now gets its value earlier or
      later than before, so fix up the insns that refer to it on the
-     way.  */
+     way.  The REG_EQUAL or REG_EQUIV note of a copy can refer to a
+     register that changes on the way, so remove it.  */
   for (rtx_insn *copy : copies_up)
     {
+      remove_reg_equal_equiv_notes (copy);
       chain_fixup_range (SET_DEST (PATTERN (copy)),
 			       PREV_INSN (first), copy);
       reorder_insns (copy, copy, PREV_INSN (first));
@@ -2036,6 +2051,7 @@ try_post_inc_chain (rtx_insn *inc_insn)
     }
   for (rtx_insn *copy : copies_down)
     {
+      remove_reg_equal_equiv_notes (copy);
       chain_fixup_range (SET_DEST (PATTERN (copy)), copy,
 			       NEXT_INSN (last));
       reorder_insns (copy, copy, last);
