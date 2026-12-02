@@ -54,6 +54,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "builtins.h"
 #include "tree-eh.h"
 #include "gimple-match.h"
+#include "cfgloop.h"
 #include "gomp-constants.h"
 #include "optabs-query.h"
 #include "omp-general.h"
@@ -6679,6 +6680,59 @@ maybe_canonicalize_mem_ref_addr (tree *t, bool is_debug = false)
   return res;
 }
 
+/* Return true if STMT is in a loop, the simplification RES_OP of STMT
+   still uses a value that the loop computes, and the statements in SEQ
+   that RES_OP needs compute only values that are invariant in that
+   loop.  The simplification then looked through definitions before the
+   loop and would compute their result again in each iteration, next to
+   the simplified STMT, which stays in the loop.  Loop invariant motion
+   cannot always move that back out, for example from a block that the
+   loop does not always execute.  If RES_OP needs only SEQ and values
+   from outside the loop, all of it is invariant and moves out.  */
+
+static bool
+simplification_adds_invariants_p (gimple *stmt, gimple_match_op *res_op,
+				  gimple_seq seq)
+{
+  if (gimple_seq_empty_p (seq)
+      || !current_loops
+      || loops_state_satisfies_p (LOOPS_NEED_FIXUP))
+    return false;
+  basic_block bb = gimple_bb (stmt);
+  if (!bb || !bb->loop_father || !loop_outer (bb->loop_father))
+    return false;
+  class loop *loop = bb->loop_father;
+  bool varies_p = false;
+  for (unsigned int i = 0; i < res_op->num_ops; i++)
+    {
+      tree op = res_op->ops[i];
+      /* A name that SEQ defines has no block yet.  */
+      if (op && TREE_CODE (op) == SSA_NAME)
+	{
+	  basic_block def_bb = gimple_bb (SSA_NAME_DEF_STMT (op));
+	  if (def_bb && flow_bb_inside_loop_p (loop, def_bb))
+	    varies_p = true;
+	}
+    }
+  if (!varies_p)
+    return false;
+  for (gimple_stmt_iterator i = gsi_start (seq); !gsi_end_p (i); gsi_next (&i))
+    {
+      gimple *s = gsi_stmt (i);
+      if (gimple_vuse (s) || gimple_has_side_effects (s))
+	return false;
+      ssa_op_iter iter;
+      tree op;
+      FOR_EACH_SSA_TREE_OPERAND (op, s, iter, SSA_OP_USE)
+	{
+	  basic_block def_bb = gimple_bb (SSA_NAME_DEF_STMT (op));
+	  if (def_bb && flow_bb_inside_loop_p (loop, def_bb))
+	    return false;
+	}
+    }
+  return true;
+}
+
 /* Worker for both fold_stmt and fold_stmt_inplace.  The INPLACE argument
    distinguishes both cases.  */
 
@@ -6849,8 +6903,23 @@ fold_stmt_1 (gimple_stmt_iterator *gsi, bool inplace, tree (*valueize) (tree),
     {
       gimple_seq seq = NULL;
       gimple_match_op res_op;
-      if (gimple_simplify (stmt, &res_op, inplace ? NULL : &seq,
-			   valueize, valueize)
+      bool simplified = gimple_simplify (stmt, &res_op,
+					 inplace ? NULL : &seq,
+					 valueize, valueize);
+      if (simplified
+	  && simplification_adds_invariants_p (stmt, &res_op, seq))
+	{
+	  if (dump_file && (dump_flags & TDF_DETAILS))
+	    {
+	      fprintf (dump_file, "Not simplifying in loop %d, it would add "
+		       "loop invariant statements: ",
+		       gimple_bb (stmt)->loop_father->num);
+	      print_gimple_stmt (dump_file, stmt, 0, TDF_SLIM);
+	      print_gimple_seq (dump_file, seq, 2, TDF_SLIM);
+	    }
+	  simplified = false;
+	}
+      if (simplified
 	  && replace_stmt_with_simplification (gsi, &res_op, &seq, inplace,
 					       dce_worklist))
 	changed = true;
