@@ -3,7 +3,6 @@
    comes before the C library, so the compares are libgcc's.  */
 
 /* { dg-do run } */
-/* { dg-skip-if "the 68000 has no -fbaserel32" { *-*-* } { "-m68000 -fbaserel32" "-m68000 -resident32" } { "" } } */
 /* { dg-options "-O2 -lgcc" } */
 
 extern void abort (void);
