@@ -285,13 +285,21 @@ proc check_effective_target_amigaos_battclock { } {
     }]
 }
 
+# The 68000 has no 32-bit base-relative mode: on a board with -fbaserel32
+# or -resident32, the -m68000 options would not link.
+set m68000_torture {"-O2 -m68000" "-Os -m68000"}
+foreach flagsvar {cflags multilib_flags} {
+    if { [board_info [target_info name] exists $flagsvar]
+	 && [regexp {(-fbaserel32|-resident32)\y} [board_info [target_info name] $flagsvar]] } {
+	set m68000_torture {}
+    }
+}
 torture-init
-set-torture-options {
+set-torture-options [concat {
     "-O0" "-O1" "-O2" "-O3" "-Os"
     "-O1 -mno-lra" "-O2 -mno-lra" "-Os -mno-lra"
     "-O2 -flto" "-Os -flto"
-    "-O2 -m68000" "-Os -m68000"
-}
+} $m68000_torture]
 set run_tests {}
 foreach f [lsort [glob -nocomplain $srcdir/$subdir/*-run.c]] {
     if { ![string match "*-newlib-run.c" $f] } {
