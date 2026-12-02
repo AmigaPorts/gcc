@@ -870,6 +870,33 @@ const_int_cost (HOST_WIDE_INT i)
 /* ============================================
    SBF Engine (Fully table-driven)
    ============================================ */
+/* Return true if X is a 32 x 32 -> 64 multiply.  The 68020 to 68040
+   do it with one muls.l or mulu.l, the 68000, the 68010 and the 68060
+   with the sequence that the MULT cost counts.  */
+
+static bool
+m68k_widening_mult_p (const_rtx x)
+{
+  if (GET_CODE (x) != MULT)
+    return false;
+  rtx a = XEXP (x, 0);
+  return ((GET_CODE (a) == ZERO_EXTEND || GET_CODE (a) == SIGN_EXTEND)
+	  && GET_MODE_SIZE (GET_MODE (XEXP (a, 0))) == 4);
+}
+
+/* Return true if X is the high half of a 32 x 32 -> 64 multiply, which
+   a division by a constant uses.  The multiply puts it in a register of
+   its own, so the shift is not an instruction.  */
+
+static bool
+m68k_widening_mult_high_p (const_rtx x)
+{
+  return ((GET_CODE (x) == LSHIFTRT || GET_CODE (x) == ASHIFTRT)
+	  && CONST_INT_P (XEXP (x, 1))
+	  && INTVAL (XEXP (x, 1)) * 2 == GET_MODE_BITSIZE (GET_MODE (x))
+	  && m68k_widening_mult_p (XEXP (x, 0)));
+}
+
    static bool
 m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
                             int opno, int *total, bool speed)
@@ -1085,6 +1112,9 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
         {
           rtx a = XEXP(x, 0);
           rtx b = XEXP(x, 1);
+
+          if (m68k_widening_mult_high_p (x))
+            return m68k_costs_engine (a, mode, code, 0, total, speed);
 
           if (REG_P(a) || SUBREG_P(a)) {
 
@@ -1328,7 +1358,10 @@ m68k_costs_engine_di (rtx x, machine_mode mode, int outer_code,
                       int opno, int *total, bool speed)
 {
   bool r = m68k_costs_engine (x, mode, outer_code, opno, total, speed);
-  if (r && mode == DImode)
+  /* A DImode operation takes two SImode ones, but a widening multiply
+     and its high half are already priced as what they take.  */
+  if (r && mode == DImode
+      && !m68k_widening_mult_p (x) && !m68k_widening_mult_high_p (x))
     *total *= 2;
   return r;
 }
