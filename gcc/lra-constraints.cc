@@ -6754,6 +6754,17 @@ split_reg (bool before_p, int original_regno, rtx_insn *insn,
   return true;
 }
 
+/* Split the live range of pseudo REGNO, which has a hard register, so
+   that it is not live from FROM to TO: save it before FROM and restore it
+   after TO.  REGNO must not occur in these insns, which are in one basic
+   block.  Return true if we succeed.  */
+bool
+lra_split_pseudo_in_range (int regno, rtx_insn *from, rtx_insn *to)
+{
+  lra_assert (regno >= FIRST_PSEUDO_REGISTER && reg_renumber[regno] >= 0);
+  return split_reg (true, regno, from, NULL, to);
+}
+
 /* Split a hard reg for reload pseudo REGNO having RCLASS and living
    in the range [FROM, TO].  Return true if did a split.  Otherwise,
    return false.  */
