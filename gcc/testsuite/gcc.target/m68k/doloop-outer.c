@@ -1,7 +1,7 @@
 /* A loop that holds another loop counts down with dbra as well, instead
    of comparing its counter with the limit.  */
 /* { dg-do compile } */
-/* { dg-options "-O2" } */
+/* { dg-options "-O2 -m68000" } */
 /* { dg-final { scan-assembler-times "dbra" 3 } } */
 /* { dg-final { scan-assembler-not "cmp" } } */
 

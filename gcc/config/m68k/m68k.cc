@@ -186,6 +186,7 @@ static bool m68k_legitimate_address_p (machine_mode, rtx, bool,
 				       code_helper = ERROR_MARK);
 static void m68k_option_override (void);
 static void m68k_override_options_after_change (void);
+static void m68k_optimization_defaults (void);
 static rtx find_addr_reg (rtx);
 static const char *singlemove_string (rtx *);
 static void m68k_output_mi_thunk (FILE *, tree, HOST_WIDE_INT,
@@ -846,24 +847,7 @@ m68k_option_override (void)
   if (!OPTION_SET_P (flag_dep_fusion))
     flag_dep_fusion = 0;
 
-  /* LRA reloads a spilled input of a two-address instruction into a new
-     pseudo and copies the result from it to the output.  When that pseudo
-     does not get the output's register, the copy stays.  regrename gives
-     the temporary the copy's destination, which makes the copy a no-op;
-     rs6000 enables it the same way.  On the 68000 it also replaces
-     in-place address increments with copies to other registers, and
-     Benchwork loses more there (memcpy-large, lha-pack) than it gains.  */
-  if (optimize >= 2 && TARGET_68020)
-    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
-			 flag_rename_registers, 1);
-
-  /* A call costs the 68k much more than the few instructions that the
-     default early-inlining limit allows: the arguments go through memory
-     and the callee saves its own registers.  Inline larger callees early,
-     before the IPA passes, when optimizing for speed.  */
-  if (optimize >= 2 && !optimize_size)
-    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
-			 param_early_inlining_insns, 160);
+  m68k_optimization_defaults ();
 
   SUBTARGET_OVERRIDE_OPTIONS;
 
@@ -913,11 +897,49 @@ m68k_option_override (void)
     }
 }
 
+/* Set the defaults that depend on the optimization level and the CPU.
+   The option_override hook calls this for the command line, and the
+   options-after-change hook for each optimize attribute or pragma.  An
+   option that the user gave keeps its value.  */
+
+static void
+m68k_optimization_defaults (void)
+{
+  /* LRA reloads a spilled input of a two-address instruction into a new
+     pseudo and copies the result from it to the output.  When that pseudo
+     does not get the output's register, the copy stays.  regrename gives
+     the temporary the copy's destination, which makes the copy a no-op;
+     rs6000 enables it the same way.  On the 68000 it also replaces
+     in-place address increments with copies to other registers, and
+     Benchwork loses more there (memcpy-large, lha-pack) than it gains.
+     -funroll-loops enables it on every CPU, as on other targets.  */
+  if (!OPTION_SET_P (flag_rename_registers))
+    flag_rename_registers
+      = flag_unroll_loops || (optimize >= 2 && TARGET_68020);
+
+  /* A call costs the 68k much more than the few instructions that the
+     default early-inlining limit allows: the arguments go through memory
+     and the callee saves its own registers.  Inline larger callees early,
+     before the IPA passes, when optimizing for speed.  Otherwise use the
+     default limit again, for a function that optimizes for size in a
+     file that optimizes for speed.  */
+  if (!OPTION_SET_P (param_early_inlining_insns))
+    {
+      if (optimize >= 2 && !optimize_size)
+	param_early_inlining_insns = 160;
+      else if (param_early_inlining_insns == 160)
+	param_early_inlining_insns
+	  = global_options_init.x_param_early_inlining_insns;
+    }
+}
+
 /* Implement TARGET_OVERRIDE_OPTIONS_AFTER_CHANGE.  */
 
 static void
 m68k_override_options_after_change (void)
 {
+  m68k_optimization_defaults ();
+
   if (!OPTION_SET_P (flag_dep_fusion))
     flag_dep_fusion = 0;
 
@@ -8508,9 +8530,10 @@ m68k_predict_doloop_p (class loop *loop)
   /* dbra and dbcc take any data register, at any loop depth, so a loop
      that holds another loop can count down as well.  Predict success so
      that IVOpts keeps the scalar counter instead of turning it into a
-     pointer comparison.  */
+     pointer comparison.  ColdFire has no dbra, and doloop_end fails
+     there.  */
   (void) loop;
-  return true;
+  return !TARGET_COLDFIRE;
 }
 
 static machine_mode
