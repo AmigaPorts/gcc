@@ -870,18 +870,30 @@ const_int_cost (HOST_WIDE_INT i)
 /* ============================================
    SBF Engine (Fully table-driven)
    ============================================ */
-/* Return true if X is a 32 x 32 -> 64 multiply.  The 68020 to 68040
-   do it with one muls.l or mulu.l, the 68000, the 68010 and the 68060
-   with the sequence that the MULT cost counts.  */
+/* Return true if X is a 32 x 32 -> 64 multiply: both operands are the
+   same extension of a 32-bit value, or the second is a constant that
+   such an extension gives.  The 68020 to 68040 do it with one muls.l or
+   mulu.l, the 68000, the 68010 and the 68060 with the sequence that the
+   MULT cost counts.  A multiply by a full 64-bit value is not one.  */
 
 static bool
 m68k_widening_mult_p (const_rtx x)
 {
-  if (GET_CODE (x) != MULT)
+  if (GET_CODE (x) != MULT || GET_MODE_SIZE (GET_MODE (x)) != 8)
     return false;
   rtx a = XEXP (x, 0);
-  return ((GET_CODE (a) == ZERO_EXTEND || GET_CODE (a) == SIGN_EXTEND)
-	  && GET_MODE_SIZE (GET_MODE (XEXP (a, 0))) == 4);
+  rtx b = XEXP (x, 1);
+  enum rtx_code ext = GET_CODE (a);
+  if ((ext != ZERO_EXTEND && ext != SIGN_EXTEND)
+      || GET_MODE_SIZE (GET_MODE (XEXP (a, 0))) != 4)
+    return false;
+  if (CONST_INT_P (b))
+    return (ext == SIGN_EXTEND
+	    ? IN_RANGE (INTVAL (b), -HOST_WIDE_INT_C (0x80000000),
+			HOST_WIDE_INT_C (0x7fffffff))
+	    : IN_RANGE (INTVAL (b), 0, HOST_WIDE_INT_C (0xffffffff)));
+  return (GET_CODE (b) == ext
+	  && GET_MODE_SIZE (GET_MODE (XEXP (b, 0))) == 4);
 }
 
 /* Return true if X is the high half of a 32 x 32 -> 64 multiply, which
