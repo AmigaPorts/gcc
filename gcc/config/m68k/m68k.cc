@@ -245,7 +245,7 @@ static bool m68k_use_lra_p (void);
 /* Modern GCC 16 Doloop Optimization Hooks for m68k (dbra/dbcc) */
 
 static bool
-m68k_predict_doloop_p (class loop *loop);
+m68k_predict_doloop_p (class loop *);
 static machine_mode
 m68k_preferred_doloop_mode (machine_mode mode);
 
@@ -912,7 +912,9 @@ m68k_optimization_defaults (void)
      rs6000 enables it the same way.  On the 68000 it also replaces
      in-place address increments with copies to other registers, and
      Benchwork loses more there (memcpy-large, lha-pack) than it gains.
-     -funroll-loops enables it on every CPU, as on other targets.  */
+     -funroll-loops enables it on every CPU, as on other targets.
+     optimize is 2 at -Os too, so this applies at -O2 and -Os: the copies
+     it removes are code size as well.  */
   if (!OPTION_SET_P (flag_rename_registers))
     flag_rename_registers
       = flag_unroll_loops || (optimize >= 2 && TARGET_68020);
@@ -8525,14 +8527,13 @@ int m68k_address_cost(rtx x, machine_mode mode, addr_space_t t ATTRIBUTE_UNUSED,
 /* Modern GCC 16 Doloop Optimization Hooks for m68k (dbra/dbcc) */
 
 static bool
-m68k_predict_doloop_p (class loop *loop)
+m68k_predict_doloop_p (class loop *)
 {
   /* dbra and dbcc take any data register, at any loop depth, so a loop
      that holds another loop can count down as well.  Predict success so
      that IVOpts keeps the scalar counter instead of turning it into a
      pointer comparison.  ColdFire has no dbra, and doloop_end fails
      there.  */
-  (void) loop;
   return !TARGET_COLDFIRE;
 }
 
