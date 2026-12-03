@@ -3,6 +3,8 @@
    a type change.  */
 /* { dg-do compile } */
 /* { dg-options "-O2 -fdump-ipa-cp -fipa-cp-clone -Wno-return-type"  } */
+/* m68k-amigaos raises the early-inlining limit at -O2; the test needs the default.  */
+/* { dg-additional-options "--param=early-inlining-insns=6" { target m68k-*-amigaos* } } */
 
 struct A {
   void operator==(const A &);
