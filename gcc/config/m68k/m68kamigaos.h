@@ -412,7 +412,9 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
 
 /* Not crt0.o: on this target crt0.o and friends are ixemul's, and newlib
    installs its startup file in every multilib directory, where a %s search
-   finds it before ixemul's flat ixemul/lib.
+   finds it before ixemul's flat ixemul/lib.  Pure programs (-resident and
+   -resident32) get newlib-rcrt0.o, which gives each run its own copy of
+   the data.
 
    With the amigaos thread model, newlib's libc takes its locks through
    functions that do nothing.  -pthread or -lpthread adds newlib-threads.o,
@@ -428,7 +430,7 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
 #endif
 
 #define STARTFILE_NEWLIB_SPEC \
-    "newlib-crt0.o%s " \
+    "%{resident|resident32:newlib-rcrt0.o%s;:newlib-crt0.o%s} " \
     STARTFILE_NEWLIB_THREADS_SPEC
 
 #define SELF_SPEC \
