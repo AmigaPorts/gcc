@@ -96,6 +96,12 @@ along with GCC; see the file COPYING3.  If not see
 #include "alloc-pool.h"
 #include "tree-pass.h"
 #include "ssa.h"
+#include "memmodel.h"
+#include "optabs.h"
+#include "expmed.h"
+#include "insn-config.h"
+#include "emit-rtl.h"
+#include "cgraph.h"
 #include "optabs-tree.h"
 #include "gimple-pretty-print.h"
 #include "alias.h"
@@ -5813,6 +5819,42 @@ target_supports_divmod_p (optab divmod_optab, optab div_optab, machine_mode mode
   return false;
 }
 
+/* Return true if the division of STMT by the constant OP2 expands into a
+   library call, as on the 68000, which has neither a 32-bit divide nor
+   a 32 x 32 -> 64 multiply, when the multiply sequence that replaces the
+   division costs more than the call.  The division is expanded the way
+   the RTL expander will expand it, for the speed of the block of STMT.  */
+
+static bool
+divmod_by_constant_is_libcall_p (gassign *stmt, tree op2)
+{
+  tree type = TREE_TYPE (gimple_assign_lhs (stmt));
+  machine_mode mode = TYPE_MODE (type);
+  if (!SCALAR_INT_MODE_P (mode) || !tree_fits_shwi_p (op2))
+    return false;
+
+  bool speed = optimize_bb_for_speed_p (gimple_bb (stmt));
+  struct cgraph_node *node = cgraph_node::get (current_function_decl);
+  enum node_frequency real_frequency = node->frequency;
+  node->frequency = NODE_FREQUENCY_NORMAL;
+  crtl->maybe_hot_insn_p = speed;
+
+  /* Avoid using hard regs in ways which may be unsupported.  */
+  rtx op0 = gen_raw_REG (mode, LAST_VIRTUAL_REGISTER + 1);
+  rtx op1 = gen_int_mode (tree_to_shwi (op2), mode);
+  start_sequence ();
+  expand_divmod (0, TRUNC_DIV_EXPR, mode, op0, op1, NULL_RTX,
+		 TYPE_UNSIGNED (type));
+  rtx_insn *seq = end_sequence ();
+  default_rtl_profile ();
+  node->frequency = real_frequency;
+
+  for (rtx_insn *insn = seq; insn; insn = NEXT_INSN (insn))
+    if (CALL_P (insn))
+      return true;
+  return false;
+}
+
 /* Check if stmt is candidate for divmod transform.  */
 
 static bool
@@ -5846,8 +5888,15 @@ divmod_candidate_p (gassign *stmt)
       if (integer_pow2p (op2))
 	return false;
 
+      /* Unless that expansion is a library call: then the quotient and
+	 the remainder are two calls, which the divmod libfunc makes one.  */
       if (element_precision (type) <= HOST_BITS_PER_WIDE_INT
-	  && element_precision (type) <= BITS_PER_WORD)
+	  && element_precision (type) <= BITS_PER_WORD
+	  && (!target_supports_divmod_p (TYPE_UNSIGNED (type)
+					 ? udivmod_optab : sdivmod_optab,
+					 TYPE_UNSIGNED (type)
+					 ? udiv_optab : sdiv_optab, mode)
+	      || !divmod_by_constant_is_libcall_p (stmt, op2)))
 	return false;
 
       /* If the divisor is not power of 2 and the precision wider than
