@@ -47,6 +47,14 @@ void __gcov_init (struct gcov_info *p __attribute__ ((unused))) {}
 
 #else /* inhibit_libc */
 
+/* The AmigaOS path rules in libgcov-driver-system.c: "X:/y" names the parent
+   of X:, and "/y" names y in the parent of the current directory.  The
+   dos.library of AmigaOS 4, which defines __amigaos__ too, has the same
+   rules.  */
+#if defined(__amigaos__)
+#define GCOV_AMIGAOS_PATHS 1
+#endif
+
 #if GCOV_LOCKED
 #include <fcntl.h>
 #include <errno.h>
@@ -54,6 +62,10 @@ void __gcov_init (struct gcov_info *p __attribute__ ((unused))) {}
 #elif GCOV_LOCKED_WITH_LOCKING
 #include <fcntl.h>
 #include <sys/locking.h>
+#include <sys/stat.h>
+#elif defined(GCOV_AMIGAOS_PATHS)
+/* mkdir () and errno for create_file_directory ().  */
+#include <errno.h>
 #include <sys/stat.h>
 #endif
 

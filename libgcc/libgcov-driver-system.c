@@ -94,7 +94,7 @@ gcov_error_exit (void)
 static int
 create_file_directory (char *filename)
 {
-#if !defined(TARGET_POSIX_IO) && !defined(_WIN32)
+#if !defined(TARGET_POSIX_IO) && !defined(_WIN32) && !defined(GCOV_AMIGAOS_PATHS)
   (void) filename;
   return -1;
 #else
@@ -113,6 +113,11 @@ create_file_directory (char *filename)
         *s  = '\0';
 
         /* Try to make directory if it doesn't already exist.  */
+#ifdef GCOV_AMIGAOS_PATHS
+	/* newlib for AmigaOS has no access ().  mkdir () fails with EEXIST
+	   for a directory that is there.  */
+        if (mkdir (filename, 0777) == -1
+#else
         if (access (filename, F_OK) == -1
 #ifdef TARGET_POSIX_IO
 	    && mkdir (filename, 0777) == -1
@@ -121,6 +126,7 @@ create_file_directory (char *filename)
 #undef mkdir
 #endif
             && mkdir (filename) == -1
+#endif
 #endif
             /* The directory might have been made by another process.  */
             && errno != EEXIST)
@@ -239,11 +245,13 @@ allocate_filename_struct (struct gcov_filename *gf)
 
   /* If no prefix was specified and a prefix stip, then we assume
      relative.  */
+#ifndef GCOV_AMIGAOS_PATHS
   if (!prefix_length && gf->strip)
     {
       gcov_prefix = ".";
       prefix_length = 1;
     }
+#endif
 
   /* Allocate and initialize the filename scratch space.  */
   if (prefix_length)
@@ -267,6 +275,27 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
   int append_slash = 0;
   const char *fname = gi_ptr->filename;
 
+#ifdef GCOV_AMIGAOS_PATHS
+  /* A name that starts with a separator, or with a drive letter, ':' and a
+     separator, is a path on the build host.  Tell its kind before
+     GCOV_PREFIX_STRIP counts directories, which a Windows path also
+     separates with a backslash: 1 for /home/me/x.gcda, 2 for C:\me\x.gcda
+     and for a path that starts with a backslash, such as the UNC path
+     \\server\share\x.gcda.  */
+  int host_path = 0;
+  if (IS_DIR_SEPARATOR (*fname))
+    host_path = 1;
+  else if (*fname == '\\'
+	   || (((fname[0] >= 'A' && fname[0] <= 'Z')
+		|| (fname[0] >= 'a' && fname[0] <= 'z'))
+	       && fname[1] == ':' && (fname[2] == '/' || fname[2] == '\\')))
+    host_path = 2;
+#define GCOV_HOST_SEPARATOR(c) \
+  (IS_DIR_SEPARATOR (c) || (host_path == 2 && (c) == '\\'))
+#else
+#define GCOV_HOST_SEPARATOR(c) IS_DIR_SEPARATOR (c)
+#endif
+
   /* Build relocated filename, stripping off leading
      directories from the initial filename if requested. */
   if (gf->strip > 0)
@@ -275,18 +304,38 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
       int level;
 
       /* Remove a leading separator, without counting it.  */
-      if (IS_DIR_SEPARATOR (*probe))
+      if (GCOV_HOST_SEPARATOR (*probe))
 	probe++;
+#ifdef GCOV_AMIGAOS_PATHS
+      /* And the second one of a UNC path.  */
+      if (host_path == 2 && GCOV_HOST_SEPARATOR (*probe))
+	probe++;
+#endif
 
       /* Skip selected directory levels.  If we fall off the end, we
 	 keep the final part.  */
       for (level = gf->strip; *probe && level; probe++)
-        if (IS_DIR_SEPARATOR (*probe))
+        if (GCOV_HOST_SEPARATOR (*probe))
           {
             fname = probe;
             level--;
           }
     }
+
+#ifdef GCOV_AMIGAOS_PATHS
+  /* On AmigaOS "/home/me/x.gcda" names home/me/x.gcda in the parent of the
+     current directory, and "C:/Users/me/x.gcda" the parent of the C:
+     assign.  Keep the whole host path as a relative hierarchy, below
+     GCOV_PREFIX or else the current directory, as GCOV_PREFIX=. does
+     elsewhere: two objects with the same file name in different
+     directories stay apart, and every component is as short as on the
+     host.  A drive letter stays as a directory of its own, so that the same
+     path on two drives does not give the same file.  GCOV_PREFIX_STRIP has
+     removed what it was asked to.  */
+  if (host_path)
+    while (GCOV_HOST_SEPARATOR (*fname))
+      fname++;
+#endif
 
   /* Update complete filename with stripped original. */
   if (gf->prefix)
@@ -295,6 +344,14 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
       if (HAS_DRIVE_SPEC(fname))
 	fname += 2;
 
+#ifdef GCOV_AMIGAOS_PATHS
+      /* "RAM:" followed by "/x" names the parent of RAM:'s root.  After a
+	 device or an assign the file name follows without a separator.  */
+      if (gf->prefix[strlen (gf->prefix) - 1] == ':')
+	while (IS_DIR_SEPARATOR (*fname))
+	  fname++;
+      else
+#endif
       if (!IS_DIR_SEPARATOR (*fname))
 	append_slash = 1;
     }
@@ -309,9 +366,54 @@ gcov_exit_open_gcda_file (struct gcov_info *gi_ptr,
   *gf->filename = '\0';
   if (prefix_length)
     strcat (gf->filename, gf->prefix);
+  /* Appended, not written over the first character of the prefix.  */
   if (append_slash)
-    *gf->filename++ = '/';
+    strcat (gf->filename, "/");
   strcat (gf->filename, fname);
+
+#ifdef GCOV_AMIGAOS_PATHS
+  /* "." and ".." are ordinary names on AmigaOS, and the build host's path
+     can hold them: DejaGnu links "-o ./x.exe".  Drop the first, and let the
+     second take the directory before it along.  A Windows path separates
+     with a backslash as well, and its drive "C:" becomes the directory
+     "C".  */
+  if (host_path)
+    {
+      char *start = gf->filename + prefix_length + append_slash;
+      char *w = start;
+      const char *r = start;
+      int first = 1;
+
+      while (*r != '\0')
+	{
+	  const char *e = r;
+	  size_t n;
+
+	  while (*e != '\0' && !GCOV_HOST_SEPARATOR (*e))
+	    e++;
+	  n = e - r;
+	  if (first && host_path == 2 && n == 2 && r[1] == ':')
+	    n = 1;
+	  first = 0;
+	  if (n == 2 && r[0] == '.' && r[1] == '.')
+	    {
+	      while (w > start && w[-1] != '/')
+		w--;
+	      if (w > start)
+		w--;
+	    }
+	  else if (n > 0 && !(n == 1 && r[0] == '.'))
+	    {
+	      if (w > start)
+		*w++ = '/';
+	      memmove (w, r, n);
+	      w += n;
+	    }
+	  r = (*e != '\0') ? e + 1 : e;
+	}
+      *w = '\0';
+    }
+#endif
 
   gf->filename = replace_filename_variables (gf->filename);
 

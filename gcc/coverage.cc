@@ -1337,7 +1337,16 @@ coverage_init (const char *filename)
   if (profile_data_prefix)
     {
       memcpy (da_file_name, profile_data_prefix, prefix_len);
-      da_file_name[prefix_len++] = *separator;
+#ifdef TARGET_AMIGAOS
+      /* On AmigaOS "PROGDIR:/x" names the parent of PROGDIR:, and
+	 "RAM:prof//x" the parent of RAM:prof.  A prefix that is a device or
+	 an assign, or that ends in a separator, takes the file name
+	 directly.  */
+      if (prefix_len == 0
+	  || (profile_data_prefix[prefix_len - 1] != ':'
+	      && !IS_DIR_SEPARATOR (profile_data_prefix[prefix_len - 1])))
+#endif
+	da_file_name[prefix_len++] = *separator;
     }
   memcpy (da_file_name + prefix_len, filename, len);
   strcpy (da_file_name + prefix_len + len, GCOV_DATA_SUFFIX);

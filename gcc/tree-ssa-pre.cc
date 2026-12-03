@@ -3599,6 +3599,15 @@ do_pre_regular_insertion (basic_block block, basic_block dom,
 		 optimized for speed.  */
 	      if (num_inserts == 0 && num_const <= 1)
 		do_insertion = true;
+	      /* A conversion that does not change the value's bits costs
+		 nothing to compute again, but a PHI for it keeps one more
+		 value live across the edges and needs a copy on each edge
+		 where its arguments do not coalesce.  */
+	      if (expr->kind == NARY
+		  && CONVERT_EXPR_CODE_P (PRE_EXPR_NARY (expr)->opcode)
+		  && tree_nop_conversion_p (PRE_EXPR_NARY (expr)->type,
+					    TREE_TYPE (PRE_EXPR_NARY (expr)->op[0])))
+		do_insertion = false;
 	      if (!do_insertion)
 		{
 		  if (dump_file && (dump_flags & TDF_DETAILS))
@@ -3814,6 +3823,16 @@ do_hoist_insertion (basic_block block)
 
   /* At least two successors, or else...  */
   gcc_assert (EDGE_COUNT (block->succs) >= 2);
+
+  /* Hoisting into a block that tests for a loop exit saves no time: the
+     value is computed once in each iteration either way.  It only keeps
+     more values live across the loop body, which can make the register
+     allocator spill inside the loop.  */
+  if (optimize_bb_for_speed_p (block)
+      && loop_outer (block->loop_father))
+    FOR_EACH_EDGE (e, ei, block->succs)
+      if (loop_exit_edge_p (block->loop_father, e))
+	return false;
 
   /* Check that all successors of BLOCK are dominated by block.
      We could use dominated_by_p() for this, but actually there is a much
