@@ -6680,15 +6680,41 @@ maybe_canonicalize_mem_ref_addr (tree *t, bool is_debug = false)
   return res;
 }
 
+/* Return true if loop invariant motion keeps statement S in its block
+   when that block is not executed in every iteration: S might trap, or
+   it shifts or rotates, which is undefined for some counts.  This is
+   the MOVE_PRESERVE_EXECUTION rule of tree-ssa-loop-im.cc.  */
+
+static bool
+lim_keeps_in_block_p (gimple *s)
+{
+  if (gimple_could_trap_p (s))
+    return true;
+  if (!is_gimple_assign (s))
+    return false;
+  switch (gimple_assign_rhs_code (s))
+    {
+    case LSHIFT_EXPR:
+    case RSHIFT_EXPR:
+    case LROTATE_EXPR:
+    case RROTATE_EXPR:
+      return true;
+    default:
+      return false;
+    }
+}
+
 /* Return true if STMT is in a loop, the simplification RES_OP of STMT
    still uses a value that the loop computes, and the statements in SEQ
    that RES_OP needs compute only values that are invariant in that
-   loop.  The simplification then looked through definitions before the
-   loop and would compute their result again in each iteration, next to
-   the simplified STMT, which stays in the loop.  Loop invariant motion
-   cannot always move that back out, for example from a block that the
-   loop does not always execute.  If RES_OP needs only SEQ and values
-   from outside the loop, all of it is invariant and moves out.  */
+   loop, at least one of which loop invariant motion cannot move out.
+   The simplification then looked through definitions before the loop,
+   and that statement would compute its result again in each iteration,
+   next to the simplified STMT, which stays in the loop.  This is so
+   when STMT's block is not executed in every iteration and a statement
+   of SEQ might trap, shifts or rotates (lim_keeps_in_block_p).  Other
+   invariant statements move out, so the simplification is done: for
+   example (A | B) & (A | C) -> A | (B & C) with A from the loop.  */
 
 static bool
 simplification_adds_invariants_p (gimple *stmt, gimple_match_op *res_op,
@@ -6702,6 +6728,11 @@ simplification_adds_invariants_p (gimple *stmt, gimple_match_op *res_op,
   if (!bb || !bb->loop_father || !loop_outer (bb->loop_father))
     return false;
   class loop *loop = bb->loop_father;
+  /* Without dominators, assume that the block is not always executed.  */
+  if (loop->latch
+      && dom_info_available_p (CDI_DOMINATORS)
+      && dominated_by_p (CDI_DOMINATORS, loop->latch, bb))
+    return false;
   bool varies_p = false;
   for (unsigned int i = 0; i < res_op->num_ops; i++)
     {
@@ -6716,6 +6747,7 @@ simplification_adds_invariants_p (gimple *stmt, gimple_match_op *res_op,
     }
   if (!varies_p)
     return false;
+  bool kept_p = false;
   for (gimple_stmt_iterator i = gsi_start (seq); !gsi_end_p (i); gsi_next (&i))
     {
       gimple *s = gsi_stmt (i);
@@ -6729,8 +6761,10 @@ simplification_adds_invariants_p (gimple *stmt, gimple_match_op *res_op,
 	  if (def_bb && flow_bb_inside_loop_p (loop, def_bb))
 	    return false;
 	}
+      if (lim_keeps_in_block_p (s))
+	kept_p = true;
     }
-  return true;
+  return kept_p;
 }
 
 /* Worker for both fold_stmt and fold_stmt_inplace.  The INPLACE argument
