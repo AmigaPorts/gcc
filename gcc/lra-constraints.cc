@@ -6762,7 +6762,27 @@ bool
 lra_split_pseudo_in_range (int regno, rtx_insn *from, rtx_insn *to)
 {
   lra_assert (regno >= FIRST_PSEUDO_REGISTER && reg_renumber[regno] >= 0);
-  return split_reg (true, regno, from, NULL, to);
+  int first_new_regno = max_reg_num ();
+  if (!split_reg (true, regno, from, NULL, to))
+    return false;
+  if (JUMP_P (to))
+    {
+      /* The restores are at the starts of the successors, so the split
+	 pseudo lives out of this block.  The live info of the blocks does
+	 not have it yet, and without it lra-lives deletes the save as a
+	 dead insn before it solves the live data flow again.  */
+      basic_block bb = BLOCK_FOR_INSN (to);
+      edge e;
+      edge_iterator ei;
+      for (int r = first_new_regno; r < max_reg_num (); r++)
+	{
+	  bitmap_set_bit (df_get_live_out (bb), r);
+	  FOR_EACH_EDGE (e, ei, bb->succs)
+	    if (e->dest != EXIT_BLOCK_PTR_FOR_FN (cfun))
+	      bitmap_set_bit (df_get_live_in (e->dest), r);
+	}
+    }
+  return true;
 }
 
 /* Split a hard reg for reload pseudo REGNO having RCLASS and living
