@@ -133,11 +133,6 @@ amigaos_handle_type_attribute (tree *node, tree name, tree args ATTRIBUTE_UNUSED
 		{
 		  warning (OPT_Wattributes, "%qs attribute is only usable with fbaserel", IDENTIFIER_POINTER(name));
 		}
-	      else
-	      if (flag_resident)
-		{
-		  error ("%<saveds%> cannot be used with resident");
-		}
 	    }
 	  else if (is_attribute_p ("entrypoint", name))
 	    {
@@ -521,13 +516,14 @@ amiga_named_section (const char *name, unsigned int flags, tree decl ATTRIBUTE_U
 
 /* Whether the current function loads its own a4 in the prologue and gives
    the caller's back in the epilogue: __saveds, -mrestore-a4 and
-   -malways-restore-a4 under -fbaserel or -fbaserel32, which the driver
-   also passes for -resident and -resident32.  */
+   -malways-restore-a4 under -fbaserel, -fbaserel32, -resident or
+   -resident32.  A resident program's startup code keeps each instance's
+   a4 in its task's tc_TrapData, where ___restore_a4 finds it.  */
 
 bool
 amigaos_restores_a4_p (void)
 {
-  if (flag_pic < 3 || flag_resident)
+  if (flag_pic < 3)
     return false;
   tree attrs = TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl));
   return lookup_attribute ("saveds", attrs) || AMIGAOS_RESTORE_A4;
