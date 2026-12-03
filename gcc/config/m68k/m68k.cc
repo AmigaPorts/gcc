@@ -742,6 +742,18 @@ m68k_option_override (void)
   if (TARGET_SEP_DATA || TARGET_ID_SHARED_LIBRARY)
     flag_pic = 2;
 
+#if defined(TARGET_AMIGAOS)
+  /* -resident and -resident32 generate the code of -fbaserel and
+     -fbaserel32: set flag_pic before the call and jump forms below
+     are chosen from it.  */
+  if (flag_resident)
+    {
+      if (flag_pic)
+	error ("%<-fbaserel%> and %<-resident%> are mutually exclusive");
+      flag_pic = flag_resident;
+    }
+#endif
+
   /* -mpcrel -fPIC uses 32-bit pc-relative displacements.  Raise an
      error if the target does not support them.  */
   if (TARGET_PCREL && !TARGET_68020 && flag_pic == 2)

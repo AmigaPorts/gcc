@@ -565,12 +565,13 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
   "%(link_cpu) "
 #endif
 
-/* Translate '-resident' to '-fbaserel' (they differ in linking stage only).
+/* Pass -resident and -resident32 on: cc1 generates the same code as for
+   -fbaserel and -fbaserel32, and defines __resident__.
    Don't put function addresses in registers for PC-relative code.  */
 
 #define CC1_SPEC \
-  "%{resident:-fbaserel} " \
-  "%{resident32:-fbaserel32} " \
+  "%{resident} " \
+  "%{resident32} " \
   "%{msmall-code:-fno-function-cse}"
 
 /* Without aliases, -fdeclone-ctor-dtor (implied by -Os) turns the complete
