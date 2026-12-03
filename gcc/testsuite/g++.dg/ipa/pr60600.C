@@ -1,5 +1,7 @@
 /* { dg-do compile } */
 /* { dg-options "-O3 -fdump-ipa-cp" } */
+/* m68k-amigaos raises the early-inlining limit at -O3; the test needs the default.  */
+/* { dg-additional-options "--param=early-inlining-insns=14" { target m68k-*-amigaos* } } */
 /* { dg-add-options bind_pic_locally } */
 
 struct data {

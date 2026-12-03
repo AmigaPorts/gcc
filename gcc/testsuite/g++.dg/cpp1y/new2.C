@@ -1,5 +1,7 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -std=c++17 -fdump-tree-cddce-details -fdelete-null-pointer-checks" } */
+/* m68k-amigaos raises the early-inlining limit at -O2; the test needs the default.  */
+/* { dg-additional-options "--param=early-inlining-insns=6" { target m68k-*-amigaos* } } */
 /* { dg-skip-if "requires hosted libstdc++ for cstdio" { ! hostedlib } } */
 
 #include <cstdio>
