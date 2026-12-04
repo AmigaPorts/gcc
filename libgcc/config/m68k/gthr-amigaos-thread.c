@@ -70,22 +70,27 @@ static struct thread *threads;
 
 _Static_assert (offsetof (struct ExecBase, ThisTask) == 276, "ThisTask");
 _Static_assert (offsetof (struct Task, tc_UserData) == 88, "tc_UserData");
+_Static_assert (offsetof (struct Task, tc_TrapData) == 46, "tc_TrapData");
 _Static_assert (offsetof (struct thread, a4) == 0, "a4");
 
 void __gthread_amigaos_run (struct thread *) __stdargs;
 
 /* A new thread waits for __gthread_create() to put its struct thread in
    tc_UserData and signal it, then sets up the creator's a4, which
-   -fbaserel code addresses its data with, before any C code runs.  */
+   -fbaserel code addresses its data with, before any C code runs.  The a4
+   also goes in its tc_TrapData, where a pure program's ___restore_a4 looks
+   for it: a __saveds function, exit() among them, finds the program's data
+   in the thread too.  */
 __asm__ ("\t.text\n"
 	 "\t.even\n"
 	 "___gthread_amigaos_entry:\n"
 	 "\tmove.l 4.w,a6\n"
 	 "\tmoveq #16,d0\n"		/* SIGF_SINGLE */
 	 "\tjsr -318(a6)\n"		/* Wait() */
-	 "\tmove.l 276(a6),a0\n"	/* ThisTask */
-	 "\tmove.l 88(a0),a0\n"		/* tc_UserData */
+	 "\tmove.l 276(a6),a1\n"	/* ThisTask */
+	 "\tmove.l 88(a1),a0\n"		/* tc_UserData */
 	 "\tmove.l (a0),a4\n"
+	 "\tmove.l a4,46(a1)\n"		/* tc_TrapData */
 	 "\tmove.l a0,-(sp)\n"
 	 "\tjsr ___gthread_amigaos_run\n"
 	 "\taddq.l #4,sp\n"
