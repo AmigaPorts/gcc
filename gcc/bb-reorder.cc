@@ -1069,6 +1069,35 @@ connect_better_edge_p (const_edge e, bool src_index_p, int best_len,
 
 /* Connect traces in array TRACES, N_TRACES is the count of traces.  */
 
+/* Return true if a back edge leads into BB from the last block of a trace
+   that is not yet connected, that is not the trace BB starts, that is in
+   PARTITION, and that can fall through into BB: the bottom of a loop whose
+   test BB is.  CONNECTED is the array of connect_traces.  */
+
+static bool
+back_edge_from_unconnected_trace_p (basic_block bb, const bool *connected,
+				    int partition)
+{
+  edge e;
+  edge_iterator ei;
+
+  FOR_EACH_EDGE (e, ei, bb->preds)
+    {
+      int si = e->src->index;
+
+      if ((e->flags & EDGE_DFS_BACK)
+	  && (e->flags & EDGE_CAN_FALLTHRU)
+	  && !(e->flags & EDGE_COMPLEX)
+	  && e->src != ENTRY_BLOCK_PTR_FOR_FN (cfun)
+	  && bbd[si].end_of_trace >= 0
+	  && bbd[si].end_of_trace != bbd[bb->index].start_of_trace
+	  && !connected[bbd[si].end_of_trace]
+	  && BB_PARTITION (e->src) == partition)
+	return true;
+    }
+  return false;
+}
+
 static void
 connect_traces (int n_traces, struct trace *traces)
 {
@@ -1193,6 +1222,16 @@ connect_traces (int n_traces, struct trace *traces)
 	    {
 	      if (!best)
 		/* Stop finding the successor traces.  */
+		break;
+
+	      /* The bottom of a loop, another trace, falls through into the
+		 test BEST leads to, if it is placed in front of the test:
+		 leave that to the search for predecessor traces when the
+		 test's trace comes up, and enter the loop with a jump.  It
+		 costs no jump: the one into the loop is taken once, instead
+		 of the one back from the bottom on every iteration.  */
+	      if (back_edge_from_unconnected_trace_p (best->dest, connected,
+						      current_partition))
 		break;
 
 	      /* It is OK to connect block n with block n + 1 or a block
