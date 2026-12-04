@@ -925,6 +925,57 @@ must_not_spill_p (unsigned spill_regno)
    after spilling some pseudo.	*/
 static int *sorted_reload_pseudos;
 
+static bool find_reload_regno_insns (int, rtx_insn *&, rtx_insn *&);
+
+/* The reload pseudos that spill_for left without a hard register in the
+   current assignment, each with the pseudo it would have spilled.
+   lra_split_hard_reg_for splits that pseudo around the reload instead.  */
+static auto_vec<std::pair<int, int> > split_deferred_reloads;
+
+/* Return true if reload pseudo REGNO should get the hard register of
+   pseudo VICTIM by splitting the live range of VICTIM around the insns
+   of REGNO, rather than by spilling VICTIM, which costs SPILL_COST.  The
+   split saves VICTIM before these insns, which are in one block, and
+   restores it after them: two moves in that block.  The spill moves every
+   reference of VICTIM to memory, for example across a hot loop for a
+   reload in a cold block.  So split only for a reload in a block that is
+   much colder than the average reference of VICTIM, and only while all
+   the splits of VICTIM in this assignment cost much less than the spill.
+   Only one assignment in a constraint round defers, so the next one
+   spills if a split fails.  */
+
+static bool
+reload_split_cheaper_p (int regno, int victim, int spill_cost)
+{
+  rtx_insn *first, *last;
+
+  if (lra_hard_reg_split_p
+      || lra_reload_split_p
+      || lra_simple_p
+      || lra_assignment_iter > LRA_MAX_ASSIGNMENT_ITERATION_NUMBER / 3
+      || reg_renumber[victim] < 0
+      || hard_regno_nregs (reg_renumber[victim],
+			   PSEUDO_REGNO_MODE (victim)) != 1
+      || !find_reload_regno_insns (regno, first, last)
+      || BLOCK_FOR_INSN (first) != BLOCK_FOR_INSN (last)
+      || !lra_split_range_end_ok_p (last))
+    return false;
+  for (rtx_insn *insn = first; insn != NEXT_INSN (last);
+       insn = NEXT_INSN (insn))
+    if (INSN_P (insn)
+	&& bitmap_bit_p (&lra_reg_info[victim].insn_bitmap, INSN_UID (insn)))
+      return false;
+  int freq = REG_FREQ_FROM_BB (BLOCK_FOR_INSN (first));
+  int nrefs = MAX (lra_reg_info[victim].nrefs, 1);
+  if (4 * freq * nrefs > lra_reg_info[victim].freq)
+    return false;
+  int splits = 1;
+  for (auto &d : split_deferred_reloads)
+    if (d.second == victim)
+      splits++;
+  return spill_cost > 4 * splits * 2 * freq;
+}
+
 /* Spill some pseudos for a reload pseudo REGNO and return hard
    register which should be used for pseudo after spilling.  The
    function adds spilled pseudos to SPILLED_PSEUDO_BITMAP.  When we
@@ -1113,6 +1164,22 @@ spill_for (int regno, bitmap spilled_pseudo_bitmap, bool first_p)
 	update_lives (spill_regno, false);
     fail:
       ;
+    }
+  if (best_hard_regno >= 0
+      && bitmap_count_bits (&best_spill_pseudos_bitmap) == 1)
+    {
+      int victim = bitmap_first_set_bit (&best_spill_pseudos_bitmap);
+      if (victim < lra_constraint_new_regno_start
+	  && reload_split_cheaper_p (regno, victim, best_cost))
+	{
+	  if (lra_dump_file != NULL)
+	    fprintf (lra_dump_file,
+		     "      Split r%d(hr=%d) around r%d instead of spilling it"
+		     " (cost %d)\n", victim, reg_renumber[victim], regno,
+		     best_cost);
+	  split_deferred_reloads.safe_push (std::make_pair (regno, victim));
+	  return -1;
+	}
     }
   /* Spill: */
   EXECUTE_IF_SET_IN_BITMAP (&best_spill_pseudos_bitmap, 0, spill_regno, bi)
@@ -1419,6 +1486,7 @@ assign_by_spills (void)
   bitmap_ior (&non_reload_pseudos, &lra_inheritance_pseudos, &lra_split_regs);
   bitmap_ior_into (&non_reload_pseudos, &lra_subreg_reload_pseudos);
   bitmap_ior_into (&non_reload_pseudos, &lra_optional_reload_pseudos);
+  split_deferred_reloads.truncate (0);
   for (iter = 0; iter <= 1; iter++)
     {
       qsort (sorted_pseudos, n, sizeof (int), reload_pseudo_compare_func);
@@ -1437,9 +1505,13 @@ assign_by_spills (void)
 		     regno_assign_info[regno_assign_info[regno].first].freq);
 	  hard_regno = find_hard_regno_for (regno, &cost, -1, iter == 1);
 	  reload_p = ! bitmap_bit_p (&non_reload_pseudos, regno);
+	  unsigned int deferred = split_deferred_reloads.length ();
 	  if (hard_regno < 0 && reload_p)
 	    hard_regno = spill_for (regno, &all_spilled_pseudos, iter == 1);
-	  if (hard_regno < 0)
+	  if (hard_regno < 0 && split_deferred_reloads.length () > deferred)
+	    /* lra_split_hard_reg_for gives it a hard register.  */
+	    ;
+	  else if (hard_regno < 0)
 	    {
 	      if (reload_p)
 		{
@@ -1471,7 +1543,7 @@ assign_by_spills (void)
 	}
       if (nfails == 0 || iter > 0)
 	{
-	  fails_p = nfails != 0;
+	  fails_p = nfails != 0 || !split_deferred_reloads.is_empty ();
 	  break;
 	}
       /* This is a very rare event.  We cannot assign a hard register
@@ -1787,9 +1859,13 @@ find_reload_regno_insns (int regno, rtx_insn * &start, rtx_insn * &finish)
    return FALSE.  When FAIL_P is TRUE and if we did not split a hard reg live
    range for failed reload pseudos, report an error and modify related asm
    insns.  When SPLIT_P is FALSE, do not split anything: just treat every
-   reload pseudo without a hard reg as failed.  */
+   reload pseudo without a hard reg as failed.  Set HARD_REG_SPLIT_P to
+   false if the only reload pseudos without a hard reg were those that
+   spill_for deferred, and each got one by splitting the pseudo it would
+   have spilled (lra_split_pseudo_in_range), which adds no insns with hard
+   registers; set it to true otherwise.  */
 bool
-lra_split_hard_reg_for (bool fail_p, bool split_p)
+lra_split_hard_reg_for (bool fail_p, bool split_p, bool &hard_reg_split_p)
 {
   int i, regno;
   rtx_insn *insn, *first, *last;
@@ -1816,14 +1892,20 @@ lra_split_hard_reg_for (bool fail_p, bool split_p)
   bitmap_initialize (&over_split_insns, &reg_obstack);
   update_hard_regno_preference_check = XCNEWVEC (int, max_regno);
   curr_update_hard_regno_preference_check = 0;
+  hard_reg_split_p = false;
   for (i = lra_constraint_new_regno_start; i < max_regno; i++)
     if (reg_renumber[i] < 0 && lra_reg_info[i].nrefs != 0
 	&& (rclass = lra_get_allocno_class (i)) != NO_REGS
 	&& ! bitmap_bit_p (&non_reload_pseudos, i))
       {
 	if (! find_reload_regno_insns (i, first, last))
-	  continue;
-	if (BLOCK_FOR_INSN (first) == BLOCK_FOR_INSN (last))
+	  {
+	    hard_reg_split_p = true;
+	    continue;
+	  }
+	if (BLOCK_FOR_INSN (first) != BLOCK_FOR_INSN (last))
+	  hard_reg_split_p = true;
+	else
 	  {
 	    /* Check that we are not trying to split over the same insn
 	       requiring reloads to avoid splitting the same hard reg twice or
@@ -1837,9 +1919,22 @@ lra_split_hard_reg_for (bool fail_p, bool split_p)
 		 insn = NEXT_INSN (insn))
 	      if (bitmap_bit_p (&over_split_insns, INSN_UID (insn)))
 		break;
-	    if (!split_p
-		|| insn != NEXT_INSN (last)
-		|| !spill_hard_reg_in_range (i, rclass, first, last))
+	    int victim = -1;
+	    for (auto &d : split_deferred_reloads)
+	      if (d.first == i)
+		victim = d.second;
+	    bool deferred_split_p
+	      = (split_p
+		 && insn == NEXT_INSN (last)
+		 && victim >= 0
+		 && reg_renumber[victim] >= 0
+		 && lra_split_pseudo_in_range (victim, first, last));
+	    if (!deferred_split_p)
+	      hard_reg_split_p = true;
+	    if (!deferred_split_p
+		&& (!split_p
+		    || insn != NEXT_INSN (last)
+		    || !spill_hard_reg_in_range (i, rclass, first, last)))
 	      {
 		bitmap_set_bit (&failed_reload_pseudos, i);
 	      }
@@ -1853,6 +1948,7 @@ lra_split_hard_reg_for (bool fail_p, bool split_p)
 	      }
 	  }
       }
+  split_deferred_reloads.truncate (0);
   bitmap_clear (&over_split_insns);
   bitmap_clear (&non_reload_pseudos);
   if (spill_p)
