@@ -4260,6 +4260,26 @@ expand_sdiv_pow2 (scalar_int_mode mode, rtx op0, HOST_WIDE_INT d)
    (x mod 12) == (((x & 1023) + ((x >> 8) & ~3)) * 0x15555558 >> 2 * 3) >> 28
    */
 
+/* The constant of the last division expand_divmod expanded, or 0.  A
+   remainder by the same constant then does not pay for the multiply and
+   the add that compute it from the quotient.  */
+
+static HOST_WIDE_INT last_div_const = 0;
+
+/* Save the state of expand_divmod.  */
+
+expand_divmod_state_saver::expand_divmod_state_saver ()
+  : m_last_div_const (last_div_const)
+{
+}
+
+/* Restore the state of expand_divmod.  */
+
+expand_divmod_state_saver::~expand_divmod_state_saver ()
+{
+  last_div_const = m_last_div_const;
+}
+
 rtx
 expand_divmod (int rem_flag, enum tree_code code, machine_mode mode,
 	       rtx op0, rtx op1, rtx target, int unsignedp,
@@ -4273,7 +4293,6 @@ expand_divmod (int rem_flag, enum tree_code code, machine_mode mode,
   optab optab1, optab2;
   int op1_is_constant, op1_is_pow2 = 0;
   int max_cost, extra_cost;
-  static HOST_WIDE_INT last_div_const = 0;
   bool speed = optimize_insn_for_speed_p ();
 
   op1_is_constant = CONST_INT_P (op1);

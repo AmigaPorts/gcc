@@ -5823,7 +5823,9 @@ target_supports_divmod_p (optab divmod_optab, optab div_optab, machine_mode mode
    library call, as on the 68000, which has neither a 32-bit divide nor
    a 32 x 32 -> 64 multiply, when the multiply sequence that replaces the
    division costs more than the call.  The division is expanded the way
-   the RTL expander will expand it, for the speed of the block of STMT.  */
+   the RTL expander will expand it, for the speed of the block of STMT.
+   The expansion is discarded, and so is its effect on the state of
+   expand_divmod.  */
 
 static bool
 divmod_by_constant_is_libcall_p (gassign *stmt, tree op2)
@@ -5842,6 +5844,7 @@ divmod_by_constant_is_libcall_p (gassign *stmt, tree op2)
   /* Avoid using hard regs in ways which may be unsupported.  */
   rtx op0 = gen_raw_REG (mode, LAST_VIRTUAL_REGISTER + 1);
   rtx op1 = gen_int_mode (tree_to_shwi (op2), mode);
+  expand_divmod_state_saver saved_state;
   start_sequence ();
   expand_divmod (0, TRUNC_DIV_EXPR, mode, op0, op1, NULL_RTX,
 		 TYPE_UNSIGNED (type));
