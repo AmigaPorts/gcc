@@ -301,12 +301,20 @@ set-torture-options [concat {
     "-O2 -flto" "-Os -flto"
 } $m68000_torture]
 set run_tests {}
+set profile_win_tests {}
 foreach f [lsort [glob -nocomplain $srcdir/$subdir/*-run.c]] {
-    if { ![string match "*-newlib-run.c" $f] } {
+    if { [string match "*/profile-win-*-run.c" $f] } {
+	lappend profile_win_tests $f
+    } elseif { ![string match "*-newlib-run.c" $f] } {
 	lappend run_tests $f
     }
 }
 amigaos_runtest gcc-dg-runtest $run_tests
+# With -fprofile-generate=<directory>, the name of a data file is the
+# object's absolute path, mangled.  Below this directory it is longer than
+# the 107 characters of an AmigaDOS name, and newlib's readdir() returns it
+# cut short, without the ".gcda" these tests look for: strip the directory.
+gcc-dg-runtest $profile_win_tests "-fprofile-prefix-path=[pwd]" ""
 torture-finish
 
 # Run tests for the newlib runtime.  A test cannot drop a board flag, and two

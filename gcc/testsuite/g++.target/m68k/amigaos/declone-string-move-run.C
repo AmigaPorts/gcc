@@ -1,7 +1,8 @@
-/* Moving a std::string at -Os must link.  -fdeclone-ctor-dtor, which -Os
-   implies, makes the move constructor call a unified C4 constructor that
-   libstdc++'s explicit instantiation does not export, so the driver turns
-   it off (PR c++/125359).  */
+/* Moving a std::string at -Os, which implies -fdeclone-ctor-dtor, must
+   link.  Without aliases, the move constructor called a unified C4
+   constructor that libstdc++'s explicit instantiation does not export
+   (PR c++/125359); with them, the complete and base constructors are
+   aliases of one function.  */
 /* { dg-do run } */
 /* { dg-options "-Os -std=gnu++20" } */
 
