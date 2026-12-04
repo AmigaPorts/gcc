@@ -6681,14 +6681,18 @@ maybe_canonicalize_mem_ref_addr (tree *t, bool is_debug = false)
 }
 
 /* Return true if loop invariant motion keeps statement S in its block
-   when that block is not executed in every iteration: S might trap, or
-   it shifts or rotates, which is undefined for some counts.  This is
-   the MOVE_PRESERVE_EXECUTION rule of tree-ssa-loop-im.cc.  */
+   when that block is not executed in every iteration: S is a call, it
+   might trap or throw, or it shifts or rotates, which is undefined for
+   some counts.  This is the MOVE_PRESERVE_EXECUTION rule of
+   tree-ssa-loop-im.cc, which applies to every call, pure and const
+   ones too.  */
 
 static bool
 lim_keeps_in_block_p (gimple *s)
 {
-  if (gimple_could_trap_p (s))
+  if (is_gimple_call (s)
+      || gimple_could_trap_p (s)
+      || stmt_could_throw_p (cfun, s))
     return true;
   if (!is_gimple_assign (s))
     return false;
@@ -6728,10 +6732,11 @@ simplification_adds_invariants_p (gimple *stmt, gimple_match_op *res_op,
   if (!bb || !bb->loop_father || !loop_outer (bb->loop_father))
     return false;
   class loop *loop = bb->loop_father;
-  /* Without dominators, assume that the block is not always executed.  */
-  if (loop->latch
-      && dom_info_available_p (CDI_DOMINATORS)
-      && dominated_by_p (CDI_DOMINATORS, loop->latch, bb))
+  /* Without dominators, simplify as before: we can't tell whether the
+     block is executed in every iteration.  */
+  if (!loop->latch
+      || !dom_info_available_p (CDI_DOMINATORS)
+      || dominated_by_p (CDI_DOMINATORS, loop->latch, bb))
     return false;
   bool varies_p = false;
   for (unsigned int i = 0; i < res_op->num_ops; i++)
@@ -6751,7 +6756,11 @@ simplification_adds_invariants_p (gimple *stmt, gimple_match_op *res_op,
   for (gimple_stmt_iterator i = gsi_start (seq); !gsi_end_p (i); gsi_next (&i))
     {
       gimple *s = gsi_stmt (i);
-      if (gimple_vuse (s) || gimple_has_side_effects (s))
+      /* A call whose arguments the loop does not compute counts as
+	 invariant, memory or not: LIM keeps every call in its block, so
+	 the simplification would compute it in each iteration.  */
+      if (!is_gimple_call (s)
+	  && (gimple_vuse (s) || gimple_has_side_effects (s)))
 	return false;
       ssa_op_iter iter;
       tree op;

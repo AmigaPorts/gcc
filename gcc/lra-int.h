@@ -308,6 +308,7 @@ extern FILE *lra_dump_file;
 extern int lra_verbose;
 
 extern bool lra_hard_reg_split_p;
+extern bool lra_reload_split_p;
 extern bool lra_asm_error_p;
 extern bool lra_reg_spill_p;
 
@@ -427,7 +428,8 @@ extern int lra_assignment_iter;
 extern int lra_assignment_iter_after_spill;
 extern void lra_setup_reg_renumber (int, int, bool);
 extern bool lra_assign (bool &);
-extern bool lra_split_hard_reg_for (bool fail_p, bool split_p = true);
+extern bool lra_split_hard_reg_for (bool fail_p, bool split_p,
+				    bool &hard_reg_split_p);
 
 /* lra-coalesce.cc: */
 

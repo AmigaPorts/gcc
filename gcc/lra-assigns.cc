@@ -941,8 +941,8 @@ static auto_vec<std::pair<int, int> > split_deferred_reloads;
    reload in a cold block.  So split only for a reload in a block that is
    much colder than the average reference of VICTIM, and only while all
    the splits of VICTIM in this assignment cost much less than the spill.
-   Only the first assignment after a constraint pass defers, so the next
-   one spills if a split fails.  */
+   Only one assignment in a constraint round defers, so the next one
+   spills if a split fails.  */
 
 static bool
 reload_split_cheaper_p (int regno, int victim, int spill_cost)
@@ -950,6 +950,7 @@ reload_split_cheaper_p (int regno, int victim, int spill_cost)
   rtx_insn *first, *last;
 
   if (lra_hard_reg_split_p
+      || lra_reload_split_p
       || lra_simple_p
       || lra_assignment_iter > LRA_MAX_ASSIGNMENT_ITERATION_NUMBER / 3
       || reg_renumber[victim] < 0
@@ -1857,9 +1858,13 @@ find_reload_regno_insns (int regno, rtx_insn * &start, rtx_insn * &finish)
    return FALSE.  When FAIL_P is TRUE and if we did not split a hard reg live
    range for failed reload pseudos, report an error and modify related asm
    insns.  When SPLIT_P is FALSE, do not split anything: just treat every
-   reload pseudo without a hard reg as failed.  */
+   reload pseudo without a hard reg as failed.  Set HARD_REG_SPLIT_P to
+   false if the only reload pseudos without a hard reg were those that
+   spill_for deferred, and each got one by splitting the pseudo it would
+   have spilled (lra_split_pseudo_in_range), which adds no insns with hard
+   registers; set it to true otherwise.  */
 bool
-lra_split_hard_reg_for (bool fail_p, bool split_p)
+lra_split_hard_reg_for (bool fail_p, bool split_p, bool &hard_reg_split_p)
 {
   int i, regno;
   rtx_insn *insn, *first, *last;
@@ -1886,14 +1891,20 @@ lra_split_hard_reg_for (bool fail_p, bool split_p)
   bitmap_initialize (&over_split_insns, &reg_obstack);
   update_hard_regno_preference_check = XCNEWVEC (int, max_regno);
   curr_update_hard_regno_preference_check = 0;
+  hard_reg_split_p = false;
   for (i = lra_constraint_new_regno_start; i < max_regno; i++)
     if (reg_renumber[i] < 0 && lra_reg_info[i].nrefs != 0
 	&& (rclass = lra_get_allocno_class (i)) != NO_REGS
 	&& ! bitmap_bit_p (&non_reload_pseudos, i))
       {
 	if (! find_reload_regno_insns (i, first, last))
-	  continue;
-	if (BLOCK_FOR_INSN (first) == BLOCK_FOR_INSN (last))
+	  {
+	    hard_reg_split_p = true;
+	    continue;
+	  }
+	if (BLOCK_FOR_INSN (first) != BLOCK_FOR_INSN (last))
+	  hard_reg_split_p = true;
+	else
 	  {
 	    /* Check that we are not trying to split over the same insn
 	       requiring reloads to avoid splitting the same hard reg twice or
@@ -1911,12 +1922,18 @@ lra_split_hard_reg_for (bool fail_p, bool split_p)
 	    for (auto &d : split_deferred_reloads)
 	      if (d.first == i)
 		victim = d.second;
-	    if (!split_p
-		|| insn != NEXT_INSN (last)
-		|| ((victim < 0
-		     || reg_renumber[victim] < 0
-		     || !lra_split_pseudo_in_range (victim, first, last))
-		    && !spill_hard_reg_in_range (i, rclass, first, last)))
+	    bool deferred_split_p
+	      = (split_p
+		 && insn == NEXT_INSN (last)
+		 && victim >= 0
+		 && reg_renumber[victim] >= 0
+		 && lra_split_pseudo_in_range (victim, first, last));
+	    if (!deferred_split_p)
+	      hard_reg_split_p = true;
+	    if (!deferred_split_p
+		&& (!split_p
+		    || insn != NEXT_INSN (last)
+		    || !spill_hard_reg_in_range (i, rclass, first, last)))
 	      {
 		bitmap_set_bit (&failed_reload_pseudos, i);
 	      }
