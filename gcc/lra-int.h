@@ -391,6 +391,7 @@ extern bool lra_constraints (bool);
 extern void lra_constraints_init (void);
 extern void lra_constraints_finish (void);
 extern bool spill_hard_reg_in_range (int, enum reg_class, rtx_insn *, rtx_insn *);
+extern bool lra_split_range_end_ok_p (rtx_insn *);
 extern bool lra_split_pseudo_in_range (int, rtx_insn *, rtx_insn *);
 extern void lra_inheritance (void);
 extern bool lra_undo_inheritance (void);

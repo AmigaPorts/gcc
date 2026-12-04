@@ -1,12 +1,12 @@
 /* { dg-do run } */
 /* { dg-options "-m68000 -O2 -funroll-loops -fbaserel -fdump-rtl-reload" } */
 /* With a4 kept for -fbaserel, the unrolled loop has no address register
-   left for a reload that a conditional jump reads through, in a block
-   that runs less often than the other uses of a pointer of the loop.
-   LRA splits that pointer around the reload in place of spilling it, so
-   the reload's range ends in the jump: the restores go to the starts of
-   both successors, and the save must stay.  */
-/* { dg-final { scan-rtl-dump "instead of spilling" "reload" } } */
+   left for a reload that a conditional jump reads through.  A split of
+   a pointer around that reload would end in the jump and put the
+   restores at the starts of its successors, but an edge to one of them
+   is critical: a restore there would also run on the other path into
+   that block.  LRA must spill in place of the split.  */
+/* { dg-final { scan-rtl-dump-not "instead of spilling" "reload" } } */
 
 extern void abort (void);
 

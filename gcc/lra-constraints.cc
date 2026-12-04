@@ -6754,6 +6754,24 @@ split_reg (bool before_p, int original_regno, rtx_insn *insn,
   return true;
 }
 
+/* Return true if a split can restore a pseudo after TO, the last insn
+   of a range.  After a jump, lra_process_new_insns puts the restores at
+   the starts of the successors, which needs every edge to them to be
+   neither critical nor abnormal.  IRA splits only the critical edges
+   that its own moves need.  */
+bool
+lra_split_range_end_ok_p (rtx_insn *to)
+{
+  if (!JUMP_P (to))
+    return true;
+  edge e;
+  edge_iterator ei;
+  FOR_EACH_EDGE (e, ei, BLOCK_FOR_INSN (to)->succs)
+    if (EDGE_CRITICAL_P (e) || (e->flags & EDGE_ABNORMAL))
+      return false;
+  return true;
+}
+
 /* Split the live range of pseudo REGNO, which has a hard register, so
    that it is not live from FROM to TO: save it before FROM and restore it
    after TO.  REGNO must not occur in these insns, which are in one basic
@@ -6762,6 +6780,8 @@ bool
 lra_split_pseudo_in_range (int regno, rtx_insn *from, rtx_insn *to)
 {
   lra_assert (regno >= FIRST_PSEUDO_REGISTER && reg_renumber[regno] >= 0);
+  if (!lra_split_range_end_ok_p (to))
+    return false;
   int first_new_regno = max_reg_num ();
   if (!split_reg (true, regno, from, NULL, to))
     return false;

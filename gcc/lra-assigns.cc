@@ -957,7 +957,8 @@ reload_split_cheaper_p (int regno, int victim, int spill_cost)
       || hard_regno_nregs (reg_renumber[victim],
 			   PSEUDO_REGNO_MODE (victim)) != 1
       || !find_reload_regno_insns (regno, first, last)
-      || BLOCK_FOR_INSN (first) != BLOCK_FOR_INSN (last))
+      || BLOCK_FOR_INSN (first) != BLOCK_FOR_INSN (last)
+      || !lra_split_range_end_ok_p (last))
     return false;
   for (rtx_insn *insn = first; insn != NEXT_INSN (last);
        insn = NEXT_INSN (insn))
