@@ -2383,6 +2383,13 @@ int lra_verbose;
 /* True if we split hard reg after the last constraint sub-pass.  */
 bool lra_hard_reg_split_p;
 
+/* True if lra_split_hard_reg_for split a pseudo around a reload in the
+   current constraint round in place of spilling it (see spill_for).
+   Unlike lra_hard_reg_split_p, it adds no insns with hard registers, so
+   the round keeps undoing inheritance, coalescing and checking the
+   allocation.  It stops further such splits in the round.  */
+bool lra_reload_split_p;
+
 /* True if we found an asm error.  */
 bool lra_asm_error_p;
 
@@ -2535,6 +2542,7 @@ lra (FILE *f, int verbose)
 	    lra_clear_live_ranges ();
 	  bool fails_p;
 	  lra_hard_reg_split_p = false;
+	  lra_reload_split_p = false;
 	  int split_fails_num = 0;
 	  int splits_num = 0;
 	  do
@@ -2584,13 +2592,18 @@ lra (FILE *f, int verbose)
 		  bool split_p = ++splits_num <= LRA_MAX_SPLITS;
 		  bool last_failed_split_p
 		    = split_fails_num > LRA_MAX_FAILED_SPLITS || !split_p;
-		  if (! lra_split_hard_reg_for (last_failed_split_p, split_p))
+		  bool hard_reg_split_p = true;
+		  if (! lra_split_hard_reg_for (last_failed_split_p, split_p,
+						hard_reg_split_p))
 		    {
 		      if (last_failed_split_p)
 			break;
 		      split_fails_num++;
 		    }
-		  lra_hard_reg_split_p = true;
+		  if (hard_reg_split_p)
+		    lra_hard_reg_split_p = true;
+		  else
+		    lra_reload_split_p = true;
 		}
 	    }
 	  while (fails_p && !lra_asm_error_p);

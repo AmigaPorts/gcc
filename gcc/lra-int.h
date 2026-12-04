@@ -308,6 +308,7 @@ extern FILE *lra_dump_file;
 extern int lra_verbose;
 
 extern bool lra_hard_reg_split_p;
+extern bool lra_reload_split_p;
 extern bool lra_asm_error_p;
 extern bool lra_reg_spill_p;
 
@@ -390,6 +391,8 @@ extern bool lra_constraints (bool);
 extern void lra_constraints_init (void);
 extern void lra_constraints_finish (void);
 extern bool spill_hard_reg_in_range (int, enum reg_class, rtx_insn *, rtx_insn *);
+extern bool lra_split_range_end_ok_p (rtx_insn *);
+extern bool lra_split_pseudo_in_range (int, rtx_insn *, rtx_insn *);
 extern void lra_inheritance (void);
 extern bool lra_undo_inheritance (void);
 
@@ -426,7 +429,8 @@ extern int lra_assignment_iter;
 extern int lra_assignment_iter_after_spill;
 extern void lra_setup_reg_renumber (int, int, bool);
 extern bool lra_assign (bool &);
-extern bool lra_split_hard_reg_for (bool fail_p, bool split_p = true);
+extern bool lra_split_hard_reg_for (bool fail_p, bool split_p,
+				    bool &hard_reg_split_p);
 
 /* lra-coalesce.cc: */
 

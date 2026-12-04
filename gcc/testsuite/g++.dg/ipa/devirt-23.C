@@ -1,5 +1,7 @@
 /* { dg-do run } */
 /* { dg-options "-O3 -fno-partial-inlining -fdump-ipa-cp -fno-devirtualize-speculatively"  } */
+/* m68k-amigaos raises the early-inlining limit at -O3; the test needs the default.  */
+/* { dg-additional-options "--param=early-inlining-insns=14" { target m68k-*-amigaos* } } */
 /* Main purpose is to verify that we do not produce wrong devirtualization to
    C::m_fn1.  We currently devirtualize to B::m_fn1, so check that. */
 #include <stdlib.h>

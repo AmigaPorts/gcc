@@ -181,12 +181,6 @@ while (0)
 #define SUBTARGET_OVERRIDE_OPTIONS					\
 do									\
   {									\
-    if (flag_resident)							\
-      {									\
-        if (flag_pic)							\
-	  error ("%<-fbaserel%> and %<-resident%> are mutually exclusive");	\
-        flag_pic = flag_resident;					\
-      }									\
     if (!TARGET_68020 && flag_pic==4)					\
       error ("%<-fbaserel32%> is not supported on the 68000 or 68010");	\
     /* Base-relative data and -mpcrel's pc-relative data don't mix yet:	\

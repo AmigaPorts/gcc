@@ -870,6 +870,45 @@ const_int_cost (HOST_WIDE_INT i)
 /* ============================================
    SBF Engine (Fully table-driven)
    ============================================ */
+/* Return true if X is a 32 x 32 -> 64 multiply: both operands are the
+   same extension of a 32-bit value, or the second is a constant that
+   such an extension gives.  The 68020 to 68040 do it with one muls.l or
+   mulu.l, the 68000, the 68010 and the 68060 with the sequence that the
+   MULT cost counts.  A multiply by a full 64-bit value is not one.  */
+
+static bool
+m68k_widening_mult_p (const_rtx x)
+{
+  if (GET_CODE (x) != MULT || GET_MODE_SIZE (GET_MODE (x)) != 8)
+    return false;
+  rtx a = XEXP (x, 0);
+  rtx b = XEXP (x, 1);
+  enum rtx_code ext = GET_CODE (a);
+  if ((ext != ZERO_EXTEND && ext != SIGN_EXTEND)
+      || GET_MODE_SIZE (GET_MODE (XEXP (a, 0))) != 4)
+    return false;
+  if (CONST_INT_P (b))
+    return (ext == SIGN_EXTEND
+	    ? IN_RANGE (INTVAL (b), -HOST_WIDE_INT_C (0x80000000),
+			HOST_WIDE_INT_C (0x7fffffff))
+	    : IN_RANGE (INTVAL (b), 0, HOST_WIDE_INT_C (0xffffffff)));
+  return (GET_CODE (b) == ext
+	  && GET_MODE_SIZE (GET_MODE (XEXP (b, 0))) == 4);
+}
+
+/* Return true if X is the high half of a 32 x 32 -> 64 multiply, which
+   a division by a constant uses.  The multiply puts it in a register of
+   its own, so the shift is not an instruction.  */
+
+static bool
+m68k_widening_mult_high_p (const_rtx x)
+{
+  return ((GET_CODE (x) == LSHIFTRT || GET_CODE (x) == ASHIFTRT)
+	  && CONST_INT_P (XEXP (x, 1))
+	  && INTVAL (XEXP (x, 1)) * 2 == GET_MODE_BITSIZE (GET_MODE (x))
+	  && m68k_widening_mult_p (XEXP (x, 0)));
+}
+
    static bool
 m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
                             int opno, int *total, bool speed)
@@ -1086,6 +1125,9 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
           rtx a = XEXP(x, 0);
           rtx b = XEXP(x, 1);
 
+          if (m68k_widening_mult_high_p (x))
+            return m68k_costs_engine (a, mode, code, 0, total, speed);
+
           if (REG_P(a) || SUBREG_P(a)) {
 
               if (GET_CODE(b) == CONST_INT) {
@@ -1220,6 +1262,20 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
         {
           rtx a = XEXP(x, 0);
           rtx b = XEXP(x, 1);
+          /* iorsi_zext: or.w or or.b into the low part of the register,
+             with no extension.  Priced as a long operation on an extended
+             operand, it costs more than the zero-extending load and the
+             or.l it replaces, so combine keeps those.  */
+          if (code == IOR && mode == SImode && GET_CODE (a) == ZERO_EXTEND
+              && (REG_P (b) || SUBREG_P (b))
+              && (GET_MODE (XEXP (a, 0)) == QImode
+                  || GET_MODE (XEXP (a, 0)) == HImode)
+              && m68k_costs_engine (XEXP (a, 0), GET_MODE (XEXP (a, 0)),
+                                    code, 1, total, speed))
+            {
+              *total += 6;
+              return true;
+            }
           if (GET_CODE(b) == CONST_INT) {
               if (REG_P(a)) {
                   if (COST_IS_UNDEFINED (IDX_LOGIC_REG_CONST)) return false;
@@ -1328,7 +1384,10 @@ m68k_costs_engine_di (rtx x, machine_mode mode, int outer_code,
                       int opno, int *total, bool speed)
 {
   bool r = m68k_costs_engine (x, mode, outer_code, opno, total, speed);
-  if (r && mode == DImode)
+  /* A DImode operation takes two SImode ones, but a widening multiply
+     and its high half are already priced as what they take.  */
+  if (r && mode == DImode
+      && !m68k_widening_mult_p (x) && !m68k_widening_mult_high_p (x))
     *total *= 2;
   return r;
 }

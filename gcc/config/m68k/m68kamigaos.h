@@ -565,21 +565,14 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
   "%(link_cpu) "
 #endif
 
-/* Translate '-resident' to '-fbaserel' (they differ in linking stage only).
+/* Pass -resident and -resident32 on: cc1 generates the same code as for
+   -fbaserel and -fbaserel32, and defines __resident__.
    Don't put function addresses in registers for PC-relative code.  */
 
 #define CC1_SPEC \
-  "%{resident:-fbaserel} " \
-  "%{resident32:-fbaserel32} " \
+  "%{resident} " \
+  "%{resident32} " \
   "%{msmall-code:-fno-function-cse}"
-
-/* Without aliases, -fdeclone-ctor-dtor (implied by -Os) turns the complete
-   and base [cd]tors into calls to a unified one (C4/D4), and inlining them
-   leaves references to a C4 that libstdc++'s explicit instantiations don't
-   export: an -Os program moving a std::string fails to link.  Drop this
-   once https://gcc.gnu.org/PR125359 is fixed.  */
-#define CC1PLUS_SPEC \
-  "%{!fdeclone-ctor-dtor:-fno-declone-ctor-dtor}"
 
 /* The linker flavors pick the library variant in the C runtime trees the
    driver only adds by their base directory (libnix, clib2, ixemul), so

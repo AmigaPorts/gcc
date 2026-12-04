@@ -1,6 +1,8 @@
 /* { dg-do compile } */
 /* -O0 does no inlining, and -O3 does it too aggressively for this test: 
    -Og does not inline either.  */
+/* m68k-amigaos raises the early-inlining limit at -O2; the test needs the default.  */
+/* { dg-additional-options "--param=early-inlining-insns=6" { target m68k-*-amigaos* } } */
 /* { dg-skip-if "" { *-*-* } { "-O0" "-O3" "-Og" } { "" } }
 /* The normal asm is not inlined:  */
 /* { dg-final { scan-assembler-times "w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w.w" 2 } } */
