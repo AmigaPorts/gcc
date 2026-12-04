@@ -709,6 +709,20 @@ extern rtx expand_shift (enum tree_code, machine_mode, rtx, poly_int64, rtx,
 			 int);
 extern rtx maybe_expand_shift (enum tree_code, machine_mode, rtx, int, rtx,
 			       int);
+
+/* Saves the state of expand_divmod and restores it when it goes out of
+   scope, for an expansion that is only a cost probe.  */
+
+class expand_divmod_state_saver
+{
+public:
+  expand_divmod_state_saver ();
+  ~expand_divmod_state_saver ();
+
+private:
+  HOST_WIDE_INT m_last_div_const;
+};
+
 #ifdef GCC_OPTABS_H
 extern rtx expand_divmod (int, enum tree_code, machine_mode, rtx, rtx,
 			  rtx, int, enum optab_methods = OPTAB_LIB_WIDEN);
