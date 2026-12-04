@@ -1220,6 +1220,20 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
         {
           rtx a = XEXP(x, 0);
           rtx b = XEXP(x, 1);
+          /* iorsi_zext: or.w or or.b into the low part of the register,
+             with no extension.  Priced as a long operation on an extended
+             operand, it costs more than the zero-extending load and the
+             or.l it replaces, so combine keeps those.  */
+          if (code == IOR && mode == SImode && GET_CODE (a) == ZERO_EXTEND
+              && (REG_P (b) || SUBREG_P (b))
+              && (GET_MODE (XEXP (a, 0)) == QImode
+                  || GET_MODE (XEXP (a, 0)) == HImode)
+              && m68k_costs_engine (XEXP (a, 0), GET_MODE (XEXP (a, 0)),
+                                    code, 1, total, speed))
+            {
+              *total += 6;
+              return true;
+            }
           if (GET_CODE(b) == CONST_INT) {
               if (REG_P(a)) {
                   if (COST_IS_UNDEFINED (IDX_LOGIC_REG_CONST)) return false;
