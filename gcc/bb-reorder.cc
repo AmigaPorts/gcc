@@ -1261,10 +1261,14 @@ connect_traces (int n_traces, struct trace *traces)
 		 leave that to the search for predecessor traces when the
 		 test's trace comes up, and enter the loop with a jump.  It
 		 costs no jump: the one into the loop is taken once, instead
-		 of the one back from the bottom on every iteration.  */
-	      if (back_edge_from_unconnected_trace_p (best->dest, traces,
-						      connected,
-						      current_partition))
+		 of the one back from the bottom on every iteration.  Not if
+		 BEST is itself the back edge of such a bottom: then one of
+		 two bottoms falls through either way, and this one does
+		 now.  */
+	      if (!((best->flags & EDGE_DFS_BACK) && single_succ_p (best->src))
+		  && back_edge_from_unconnected_trace_p (best->dest, traces,
+							 connected,
+							 current_partition))
 		break;
 
 	      if (dump_file)
