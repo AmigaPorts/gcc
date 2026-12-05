@@ -2486,16 +2486,17 @@ edge_order (const void *ve1, const void *ve2)
 }
 
 /* Used by reorder_basic_blocks_simple when optimizing for size, to order
-   the edges with gcc_stablesort: a back edge before any other edge, and
-   otherwise the order they were collected in.  */
+   the edges with gcc_stablesort: a back edge from a block with no other
+   successor before any other edge, and otherwise the order they were
+   collected in.  */
 
 static int
 edge_order_back_first (const void *ve1, const void *ve2)
 {
   edge e1 = *(const edge *) ve1;
   edge e2 = *(const edge *) ve2;
-  int back1 = (e1->flags & EDGE_DFS_BACK) != 0;
-  int back2 = (e2->flags & EDGE_DFS_BACK) != 0;
+  int back1 = (e1->flags & EDGE_DFS_BACK) != 0 && single_succ_p (e1->src);
+  int back2 = (e2->flags & EDGE_DFS_BACK) != 0 && single_succ_p (e2->src);
   return back2 - back1;
 }
 
@@ -2548,12 +2549,14 @@ reorder_basic_blocks_simple (void)
   /* Sort the edges, the most desirable first.  When optimizing for size,
      every fallthrough saves the same jump, so the frequencies do not
      matter, and the edges keep the order they were collected in.  Only a
-     back edge goes first: when the edge from the block before a loop and
-     the edge from the loop's body both lead into the test at its bottom,
-     either can fall through at the same size, and the body's is the one
-     taken on every iteration.  Taken in block order, the edge from before
-     the loop would win, and the body would jump back to the test each
-     time.  */
+     back edge from a block with no other successor goes first: when the
+     edge from the block before a loop and the edge from the loop's body
+     both lead into the test at its bottom, either can fall through at the
+     same size, and the body's is the one taken on every iteration.  Taken
+     in block order, the edge from before the loop would win, and the body
+     would jump back to the test each time.  A back edge from a block with
+     a conditional branch saves no jump: the branch stays, now to the
+     exit.  */
 
   if (optimize_function_for_speed_p (cfun))
     gcc_stablesort (edges, n, sizeof *edges, edge_order);
