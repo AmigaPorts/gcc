@@ -909,6 +909,18 @@ m68k_widening_mult_high_p (const_rtx x)
 	  && m68k_widening_mult_p (XEXP (x, 0)));
 }
 
+/* Return true if X is a symbol, or a symbol plus a constant in a CONST.  */
+
+static bool
+m68k_symbol_plus_const_p (const_rtx x)
+{
+  if (GET_CODE (x) == CONST
+      && GET_CODE (XEXP (x, 0)) == PLUS
+      && CONST_INT_P (XEXP (XEXP (x, 0), 1)))
+    x = XEXP (XEXP (x, 0), 0);
+  return SYMBOL_REF_P (x);
+}
+
    static bool
 m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
                             int opno, int *total, bool speed)
@@ -1231,6 +1243,22 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
               return true;
           }
 
+          /* A symbol plus a constant that is not a CONST yet.  As a
+             CONST it is one operand, at the cost of a symbol.  Priced
+             below that, as the add of a constant, it stays as it is, and
+             the register allocator loads the constant and adds the
+             symbol to it, where one lea sym+k does
+             (AmigaPorts/m68k-amigaos-gcc#465).  */
+          if (code == PLUS && CONST_INT_P (b)
+              && m68k_symbol_plus_const_p (a)) {
+              if (COST_IS_UNDEFINED (IDX_PLUS_OTHER)
+                  || COST_IS_UNDEFINED (IDX_SYMBOL)) return false;
+              *total = (GET_MODE_SIZE (mode) > 2
+                        ? COST_PLUS_OTHER + 4 : COST_PLUS_OTHER);
+              *total = MAX (*total, COST_SYMBOL + 4);
+              return true;
+          }
+
           if (GET_CODE(b) == CONST_INT) {
               HOST_WIDE_INT i = INTVAL(b);
               if (REG_P(a) && (USE_MOVQ(i) || (REGNO(a) >= 8 && REGNO(a) < 16 && IN_RANGE (i, -32768, 32767)))) {
@@ -1244,8 +1272,13 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
           }
 
           if (GET_CODE(b) == SYMBOL_REF || (GET_CODE(b) == CONST && GET_CODE(XEXP(b,0)) == PLUS && GET_CODE(XEXP(XEXP(b,0),0)) == SYMBOL_REF)) {
-              if (COST_IS_UNDEFINED (IDX_PLUS_OTHER)) return false;
-              *total = COST_PLUS_OTHER + 4;
+              if (COST_IS_UNDEFINED (IDX_PLUS_OTHER)
+                  || COST_IS_UNDEFINED (IDX_SYMBOL)) return false;
+              /* add.l #sym,An holds the symbol, so it costs no less than
+                 a load of the symbol.  Else a constant in a register
+                 plus the symbol looks cheaper than one lea sym+k, and
+                 late_combine does not put the two together again.  */
+              *total = MAX (COST_PLUS_OTHER + 4, COST_SYMBOL + 4);
               return true;
           }
 
