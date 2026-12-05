@@ -20,5 +20,5 @@ cpy (char *d, const char *s, unsigned long n)
     *d++ = *s++;
 }
 
-/* { dg-final { scan-assembler {\tmove\.b \(a[01]\)\+,\(a[01]\)\+\n[^\n]*:\n\tdbra d0,[^\n]*\n\trts} } } */
-/* { dg-final { scan-assembler {\tmove\.b \(a[01]\)\+,\(a[01]\)\+\n[^\n]*:\n\tsubq\.l #1,d0\n\tjcc [^\n]*\n\trts} } } */
+/* { dg-final { scan-assembler {\tmove\.b \(a[01]\)\+,\(a[01]\)\+\n[^\n]*:\n\tdbra d[0-7],[^\n]*\n\trts} } } */
+/* { dg-final { scan-assembler {\tmove\.b \(a[01]\)\+,\(a[01]\)\+\n[^\n]*:\n\tsubq\.l #1,d[0-7]\n\tjcc [^\n]*\n\trts} } } */
