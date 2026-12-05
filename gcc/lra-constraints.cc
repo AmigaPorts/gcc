@@ -6582,7 +6582,12 @@ split_reg (bool before_p, int original_regno, rtx_insn *insn,
       nregs = hard_regno_nregs (hard_regno, mode);
       rclass = lra_get_allocno_class (original_regno);
       original_reg = regno_reg_rtx[original_regno];
-      call_save_p = need_for_call_save_p (original_regno);
+      /* The split of a range, from lra_split_pseudo_in_range, is no
+	 caller save, and it is not a part of inheritance:
+	 need_for_call_save_p would read usage_insns, which
+	 lra_inheritance has freed, and the calls_num of its last
+	 EBB.  */
+      call_save_p = to == NULL && need_for_call_save_p (original_regno);
     }
   lra_assert (hard_regno >= 0);
   if (lra_dump_file != NULL)
