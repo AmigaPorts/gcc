@@ -1277,6 +1277,20 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
               return true;
             }
           if (GET_CODE(b) == CONST_INT) {
+              /* On the 68000 and 68010, a long and of a data register with
+                 a constant whose high word is all ones is output as and.w
+                 (output_andsi3): 8 cycles, as and.l between registers
+                 below.  Priced as a long constant operand, it costs as
+                 much as a dozen shifts, and combine keeps three shifts
+                 for (x >> 1) & -4.  */
+              if (speed && code == AND && REG_P (a)
+                  && GET_MODE_SIZE (mode) == 4
+                  && (INTVAL (b) | 0xffff) == -1
+                  && (m68k_tune == u68000 || m68k_tune == u68010))
+                {
+                  *total = COST_TABLE[IDX_REG_SRC] + 4;
+                  return true;
+                }
               if (REG_P(a)) {
                   if (COST_IS_UNDEFINED (IDX_LOGIC_REG_CONST)) return false;
                   *total = GET_MODE_SIZE(mode) > 2 ? COST_LOGIC_REG_CONST + 6 : COST_LOGIC_REG_CONST;
