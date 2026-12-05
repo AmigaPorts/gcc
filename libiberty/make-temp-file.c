@@ -135,6 +135,15 @@ choose_tmpdir (void)
       base = try_dir (getenv ("TMPDIR"), base);
       base = try_dir (getenv ("TMP"), base);
       base = try_dir (getenv ("TEMP"), base);
+#ifdef __amiga__
+      /* AmigaDOS keeps temporary files in T:.  The Unix directories
+	 below don't exist there, and the current directory, the last
+	 resort, may be read-only.  T: does not go through try_dir: libnix's
+	 access () checks W_OK and X_OK with an exclusive lock, which the
+	 assign's own lock on the directory always refuses.  */
+      if (base == 0)
+	base = "T:";
+#endif
 #endif
       
 #ifdef P_tmpdir
@@ -158,7 +167,12 @@ choose_tmpdir (void)
       len = strlen (base);
       tmpdir = XNEWVEC (char, len + 2);
       strcpy (tmpdir, base);
-      if (!IS_DIR_SEPARATOR (tmpdir[len - 1]))
+      if (!IS_DIR_SEPARATOR (tmpdir[len - 1])
+#ifdef __amiga__
+	  /* "T:" names a directory as it is; "T:/" is its parent.  */
+	  && tmpdir[len - 1] != ':'
+#endif
+	  )
 	{
 	  tmpdir[len] = DIR_SEPARATOR;
 	  tmpdir[len + 1] = '\0';
