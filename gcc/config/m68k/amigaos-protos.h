@@ -28,6 +28,9 @@ void
 amigaos_insert_attribute (tree decl, tree * attr);
 
 extern tree
+amigaos_handle_section_attribute (tree *node, tree name, tree args, int flags, bool *no_add_attrs);
+
+extern tree
 amigaos_handle_type_attribute (tree *node, tree name, tree args, int flags ATTRIBUTE_UNUSED, bool *no_add_attrs);
 
 extern bool

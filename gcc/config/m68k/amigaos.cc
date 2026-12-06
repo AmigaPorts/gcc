@@ -72,43 +72,7 @@ amigaos_callconv_comp_type_attributes (const_tree type1, const_tree type2)
 					type2, args2 ? args2 : args1) ? 1 : 2;
 }
 
-/* Return zero if the attributes on TYPE1 and TYPE2 are incompatible,
- one if they are compatible, and two if they are nearly compatible
- (which causes a warning to be generated). */
-
-/* Not registered as TARGET_COMP_TYPE_ATTRIBUTES, and not to be: it returns
-   0, which C makes an incompatible-pointer-types error.  AmigaOS uses
-   amigaos_callconv_comp_type_attributes.  */
-int
-amigaos_comp_type_attributes (const_tree type1, const_tree type2)
-{
-  DPRINTF((stderr, "m68k_comp_type_attributes\n"));
-  tree attrs1 = TYPE_ATTRIBUTES(type1);
-
-  tree chip1 = lookup_attribute("chip", attrs1);
-  tree fast1 = lookup_attribute("fast", attrs1);
-  tree far1 = lookup_attribute("far", attrs1);
-
-  tree attrs2 = TYPE_ATTRIBUTES(type2);
-
-  tree chip2 = lookup_attribute("chip", attrs2);
-  tree fast2 = lookup_attribute("fast", attrs2);
-  tree far2 = lookup_attribute("far", attrs2);
-
-  if (chip1)
-    return chip2 && !fast2 && !far2;
-
-  if (fast1)
-    return !chip2 && fast2 && !far2;
-
-  if (far1)
-    return !chip2 && !fast2 && far2;
-
-  return !chip2 && !fast2 && !far2;
-}
-/* end-GG-local */
-
-/* Handle a regparm, stkparm, saveds attribute;
+/* Handle a saveds, entrypoint or saveallregs attribute;
  arguments as in struct attribute_spec.handler.  */
 tree
 amigaos_handle_type_attribute (tree *node, tree name, tree args ATTRIBUTE_UNUSED, int flags ATTRIBUTE_UNUSED, bool *no_add_attrs)
@@ -150,39 +114,10 @@ amigaos_handle_type_attribute (tree *node, tree name, tree args ATTRIBUTE_UNUSED
 		  break;
 		}
 	    }
-	  else
-	    {
-	      warning (OPT_Wattributes, "%qs attribute only applies to data", IDENTIFIER_POINTER(name));
-	      /* chip, far and fast on a function are only warned about;
-		 amigaos_insert_attribute skips the function.  */
-	      break;
-	    }
 	}
       else
 	{
-	  if (is_attribute_p ("chip", name) || is_attribute_p ("fast", name) || is_attribute_p ("far", name))
-	    {
-	      /* These place a variable in a section, so they mean nothing
-		 on a type.  The C parser gives a type the attributes that
-		 follow the closing brace of a struct, union or enum
-		 definition, as in "struct S { ... } __far v;", and those
-		 of a pointer declarator, as in "int * __far p;": in both
-		 the variable would quietly stay where it was.  */
-	      if (TYPE_P (nnn))
-		{
-		  if (warning (OPT_Wattributes,
-			       "%qE attribute ignored on type %qT",
-			       name, nnn))
-		    inform (input_location,
-			    "it applies only to variables: write it before "
-			    "the type or after the variable name");
-		  break;
-		}
-	    }
-	  else
-	    {
-	      warning (OPT_Wattributes, "%qs attribute only applies to functions", IDENTIFIER_POINTER(name));
-	    }
+	  warning (OPT_Wattributes, "%qs attribute only applies to functions", IDENTIFIER_POINTER(name));
 	}
       return NULL_TREE ;
     }
@@ -379,62 +314,78 @@ amigaos_insert_attribute (tree decl, tree * attr)
 	  || lookup_attribute ("saveds", TYPE_ATTRIBUTES (TREE_TYPE (decl))))
       && !lookup_attribute ("no_icf", *attr))
     *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
+}
 
-  /* May be called with a type node, e.g. for attributes after the
-     closing brace of a struct definition (finish_struct applies them
-     to the record type).  amigaos_handle_type_attribute warns about
-     chip, far and fast there.  */
-  if (!DECL_P (decl))
-    return;
+/* Handle a chip, fast or far attribute; arguments as in struct
+   attribute_spec.handler.  They place a variable in a section, as the
+   section attribute does, and like it they require a declaration: one
+   after the '*' of "int * __far p;" is handed on to p.  */
 
-  tree t1;
-  for (t1 = *attr;t1; t1 = TREE_CHAIN (t1))
+tree
+amigaos_handle_section_attribute (tree *node, tree name,
+				  tree args ATTRIBUTE_UNUSED,
+				  int flags ATTRIBUTE_UNUSED,
+				  bool *no_add_attrs)
+{
+  tree decl = *node;
+  const char *section_name;
+
+  *no_add_attrs = true;
+
+  /* Only a warning, as before: code that compiled keeps compiling.  */
+  if (TREE_CODE (decl) == FUNCTION_DECL)
     {
-  tree name = TREE_PURPOSE(t1);
-  if (name->base.code != IDENTIFIER_NODE)
-	  continue;
-
-  if (is_attribute_p("chip", name) || is_attribute_p("far", name) || is_attribute_p("fast", name))
-    {
-      /* amigaos_handle_type_attribute warns about a function.  */
-      if (TREE_CODE (decl) == FUNCTION_DECL)
-	continue;
-
-      if (TREE_CODE (decl) != VAR_DECL)
-	{
-	  error ("%qs attribute can only be specified for variables", IDENTIFIER_POINTER(name));
-	  return;
-	}
-
-      if (! TREE_STATIC (decl) && ! DECL_EXTERNAL (decl))
-	{
-	  error ("%qs attribute cannot be specified for local variables", IDENTIFIER_POINTER(name));
-	  return;
-	}
-
-      char const * section_name;
-      if (is_attribute_p("chip", name))
-	section_name = AMIGA_CHIP_SECTION_NAME;
-      else if (is_attribute_p("fast", name))
-	section_name = AMIGA_FAST_SECTION_NAME;
-      else
-	section_name = AMIGA_FAR_SECTION_NAME;
-
-      /* The decl may have already been given a section attribute from
-	     a previous declaration.  Ensure they match.  */
-      if (DECL_SECTION_NAME (decl) == NULL)
-	set_decl_section_name(decl, section_name);
-      else if (strcmp (DECL_SECTION_NAME (decl), section_name) )
-	{
-	  error_at (DECL_SOURCE_LOCATION(decl),
-		  "%qs attribute conflicts with previous declaration", IDENTIFIER_POINTER(name));
-	}
+      warning (OPT_Wattributes, "%qE attribute only applies to data", name);
+      return NULL_TREE;
     }
+
+  if (!VAR_P (decl))
+    {
+      error ("%qE attribute can only be specified for variables", name);
+      return NULL_TREE;
+    }
+
+  if (!TREE_STATIC (decl) && !DECL_EXTERNAL (decl))
+    {
+      error ("%qE attribute cannot be specified for local variables", name);
+      return NULL_TREE;
+    }
+
+  if (is_attribute_p ("chip", name))
+    section_name = AMIGA_CHIP_SECTION_NAME;
+  else if (is_attribute_p ("fast", name))
+    section_name = AMIGA_FAST_SECTION_NAME;
+  else if (is_attribute_p ("far", name))
+    section_name = AMIGA_FAR_SECTION_NAME;
   else
+    gcc_unreachable ();
+
+  /* Another attribute of this declaration, or a previous declaration of
+     the variable (node[1]), may already have given it a section.  Ensure
+     they match.  The C front end gives as node[1] whatever the name is
+     bound to, also a parameter, an enumerator, a function or a variable
+     of an enclosing scope that the new one hides.  Only a static or
+     external variable outside a function is the same variable as a new
+     one outside a function or declared extern.  */
+  const char *old_section_name = DECL_SECTION_NAME (decl);
+  tree last_decl = node[1];
+  if (!old_section_name
+      && last_decl && last_decl != decl
+      && VAR_P (last_decl)
+      && (TREE_STATIC (last_decl) || DECL_EXTERNAL (last_decl))
+      && (DECL_EXTERNAL (last_decl) || !decl_function_context (last_decl))
+      && (DECL_EXTERNAL (decl) || !current_function_decl))
+    old_section_name = DECL_SECTION_NAME (last_decl);
+  if (old_section_name && strcmp (old_section_name, section_name) != 0)
     {
-//      warning (OPT_Wattributes, "%'%s%' attribute unknown", IDENTIFIER_POINTER(name));
+      error ("%qE attribute conflicts with previous declaration", name);
+      return NULL_TREE;
     }
-    }
+
+  if (!DECL_SECTION_NAME (decl))
+    set_decl_section_name (decl, section_name);
+  *no_add_attrs = false;
+  return NULL_TREE;
 }
 
 /* Constructors and destructors with a priority.  The startup code walks
