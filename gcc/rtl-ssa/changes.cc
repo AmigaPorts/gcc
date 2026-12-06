@@ -173,7 +173,7 @@ rtl_ssa::changes_are_worthwhile (array_slice<insn_change *const> changes,
 				 bool strict_p, unsigned int old_entry_cost)
 {
   unsigned int old_cost = 0;
-  sreal weighted_old_cost = old_entry_cost;
+  sreal weighted_old_cost = 0;
   auto entry_count = ENTRY_BLOCK_PTR_FOR_FN (cfun)->count;
   {
     undo_recog_changes undo (0);
@@ -214,6 +214,13 @@ rtl_ssa::changes_are_worthwhile (array_slice<insn_change *const> changes,
 				  * change->new_cost);
 	}
     }
+  // The cost per call is weighted like the entry block.  It takes part
+  // only when frequencies decide: for instructions that are all optimized
+  // for size, the plain costs below decide, as without it.
+  if (weighted_old_cost != 0 || weighted_new_cost != 0)
+    weighted_old_cost += old_entry_cost;
+  else
+    old_entry_cost = 0;
   bool ok_p;
   if (weighted_new_cost != weighted_old_cost)
     ok_p = weighted_new_cost < weighted_old_cost;

@@ -47,6 +47,7 @@
 #include "rtl-ssa.h"
 #include "rtl-iter.h"
 #include "predict.h"
+#include "reload.h"
 #include "print-rtl.h"
 #include "tree-pass.h"
 #include "cfgcleanup.h"
@@ -69,9 +70,9 @@ const pass_data pass_data_late_combine =
   TODO_df_finish, // todo_flags_finish
 };
 
-// The pseudo registers that are live into and out of a block with a call,
-// before register allocation: each of them needs a call-saved register,
-// or memory.  Empty when the function is not optimized for speed.
+// The pseudo registers that are live across a call, before register
+// allocation: each of them needs a call-saved register, or memory.  Empty
+// when the function is not optimized for speed.
 static bitmap_head call_crossing_regs;
 
 // The cost of the save and the restore of one call-saved register.
@@ -86,38 +87,64 @@ find_call_crossing_regs (function *fn)
   if (reload_completed || !optimize_function_for_speed_p (fn))
     return;
 
-  auto_bitmap tmp;
+  auto_bitmap live, after;
   basic_block bb;
   FOR_EACH_BB_FN (bb, fn)
     {
+      bool call_p = false;
       rtx_insn *insn;
       FOR_BB_INSNS (bb, insn)
-	if (CALL_P (insn))
+	if (CALL_P (insn) && !SIBLING_CALL_P (insn))
 	  {
-	    bitmap_and (tmp, df_get_live_in (bb), df_get_live_out (bb));
-	    bitmap_ior_into (&call_crossing_regs, tmp);
+	    call_p = true;
 	    break;
+	  }
+      if (!call_p)
+	continue;
+
+      bitmap_copy (live, df_get_live_out (bb));
+      df_simulate_initialize_backwards (bb, live);
+      FOR_BB_INSNS_REVERSE (bb, insn)
+	if (NONDEBUG_INSN_P (insn))
+	  {
+	    if (CALL_P (insn) && !SIBLING_CALL_P (insn))
+	      bitmap_copy (after, live);
+	    df_simulate_one_insn_backwards (bb, insn, live);
+	    if (CALL_P (insn) && !SIBLING_CALL_P (insn))
+	      {
+		// Live after the call and before it.
+		bitmap_and_into (after, live);
+		bitmap_ior_into (&call_crossing_regs, after);
+	      }
 	  }
     }
   if (bitmap_empty_p (&call_crossing_regs))
     return;
 
-  rtx reg = gen_raw_REG (word_mode, LAST_VIRTUAL_REGISTER + 1);
-  rtx mem = gen_rtx_MEM (word_mode, stack_pointer_rtx);
-  call_saved_reg_cost = (set_rtx_cost (gen_rtx_SET (mem, reg), true)
-			 + set_rtx_cost (gen_rtx_SET (reg, mem), true));
+  // What the register allocator counts for the first use of a call-saved
+  // register: a store to memory and a load.  memory_move_cost is relative
+  // to a register move at 2, and the cost of the move instruction is
+  // COSTS_N_INSNS (1).
+  call_saved_reg_cost = ((memory_move_cost (word_mode, GENERAL_REGS, false)
+			  + memory_move_cost (word_mode, GENERAL_REGS, true))
+			 * COSTS_N_INSNS (1) / 2);
 }
 
 // DEST is a pseudo register set to SRC, and all its uses can take SRC in
 // its place.  Return what DEST costs per call of the function, besides its
 // instructions, if it stays: the save and the restore of a call-saved
-// register, when DEST is live across a call.  Zero if a register in SRC
-// is not live across a call yet: it would be then, in place of DEST.
+// register, when DEST is live across a call.  Zero if:
+// - DEST has another definition, which keeps the register;
+// - a register in SRC is not live across a call yet: it would be then,
+//   in place of DEST;
+// - SRC reads memory: an address costs next to nothing in the comparison
+//   of the instructions, and the read would go into every use for it.
 static unsigned int
 kept_call_saved_reg_cost (rtx dest, rtx src)
 {
   if (!call_saved_reg_cost
       || HARD_REGISTER_P (dest)
+      || DF_REG_DEF_COUNT (REGNO (dest)) != 1
       || !bitmap_bit_p (&call_crossing_regs, REGNO (dest)))
     return 0;
 
@@ -125,6 +152,8 @@ kept_call_saved_reg_cost (rtx dest, rtx src)
   FOR_EACH_SUBRTX (iter, array, src, NONCONST)
     {
       const_rtx x = *iter;
+      if (MEM_P (x))
+	return 0;
       if (REG_P (x)
 	  && !HARD_REGISTER_P (x)
 	  && !bitmap_bit_p (&call_crossing_regs, REGNO (x)))
