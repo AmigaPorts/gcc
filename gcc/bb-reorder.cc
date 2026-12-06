@@ -1067,6 +1067,44 @@ connect_better_edge_p (const_edge e, bool src_index_p, int best_len,
   return is_better_edge;
 }
 
+/* Return true if a back edge leads into BB from the last block of a trace
+   that is not yet connected, that is not the trace BB starts, that is in
+   PARTITION, and that can fall through into BB: the bottom of a loop whose
+   test BB is.  The back edge must come from a block with no other
+   successor, so that falling through saves its jump; and the trace BB
+   starts must not end with a jump to the start of the bottom's trace,
+   which it could no longer fall through into.  TRACES and CONNECTED are
+   the arrays of connect_traces.  */
+
+static bool
+back_edge_from_unconnected_trace_p (basic_block bb, const struct trace *traces,
+				    const bool *connected, int partition)
+{
+  basic_block test_last = traces[bbd[bb->index].start_of_trace].last;
+  edge e;
+  edge_iterator ei;
+
+  FOR_EACH_EDGE (e, ei, bb->preds)
+    {
+      int si = e->src->index;
+
+      if ((e->flags & EDGE_DFS_BACK)
+	  && (e->flags & EDGE_CAN_FALLTHRU)
+	  && !(e->flags & EDGE_COMPLEX)
+	  && e->src != ENTRY_BLOCK_PTR_FOR_FN (cfun)
+	  && single_succ_p (e->src)
+	  && bbd[si].end_of_trace >= 0
+	  && bbd[si].end_of_trace != bbd[bb->index].start_of_trace
+	  && !connected[bbd[si].end_of_trace]
+	  && BB_PARTITION (e->src) == partition
+	  && !(single_succ_p (test_last)
+	       && single_succ (test_last)
+		  == traces[bbd[si].end_of_trace].first))
+	return true;
+    }
+  return false;
+}
+
 /* Connect traces in array TRACES, N_TRACES is the count of traces.  */
 
 static void
@@ -1216,6 +1254,21 @@ connect_traces (int n_traces, struct trace *traces)
 		 to keep the order as close as possible to the original order.
 		 It also helps to reduce long jumps.  */
 	      if (last_trace != bbd[best->dest->index].start_of_trace - 1)
+		break;
+
+	      /* The bottom of a loop, another trace, falls through into the
+		 test BEST leads to, if it is placed in front of the test:
+		 leave that to the search for predecessor traces when the
+		 test's trace comes up, and enter the loop with a jump.  It
+		 costs no jump: the one into the loop is taken once, instead
+		 of the one back from the bottom on every iteration.  Not if
+		 BEST is itself the back edge of such a bottom: then one of
+		 two bottoms falls through either way, and this one does
+		 now.  */
+	      if (!((best->flags & EDGE_DFS_BACK) && single_succ_p (best->src))
+		  && back_edge_from_unconnected_trace_p (best->dest, traces,
+							 connected,
+							 current_partition))
 		break;
 
 	      if (dump_file)
