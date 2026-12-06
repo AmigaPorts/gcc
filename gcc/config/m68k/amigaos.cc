@@ -360,22 +360,11 @@ amigaos_handle_section_attribute (tree *node, tree name,
   else
     gcc_unreachable ();
 
-  /* Another attribute of this declaration, or a previous declaration of
-     the variable (node[1]), may already have given it a section.  Ensure
-     they match.  The C front end gives as node[1] whatever the name is
-     bound to, also a parameter, an enumerator, a function or a variable
-     of an enclosing scope that the new one hides.  Only a static or
-     external variable outside a function is the same variable as a new
-     one outside a function or declared extern.  */
+  /* Another attribute of this declaration may already have given it a
+     section.  Ensure they match.  As for the section attribute, a
+     previous declaration is not compared: the front end gives the
+     variable the section of its last declaration that has one.  */
   const char *old_section_name = DECL_SECTION_NAME (decl);
-  tree last_decl = node[1];
-  if (!old_section_name
-      && last_decl && last_decl != decl
-      && VAR_P (last_decl)
-      && (TREE_STATIC (last_decl) || DECL_EXTERNAL (last_decl))
-      && (DECL_EXTERNAL (last_decl) || !decl_function_context (last_decl))
-      && (DECL_EXTERNAL (decl) || !current_function_decl))
-    old_section_name = DECL_SECTION_NAME (last_decl);
   if (old_section_name && strcmp (old_section_name, section_name) != 0)
     {
       error ("%qE attribute conflicts with previous declaration", name);

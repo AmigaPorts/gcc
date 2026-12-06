@@ -30,7 +30,7 @@ struct T { static int __chip m1; };
 int T::m1;
 
 // A static local that hides a variable or parameter of the same name is a
-// variable of its own: no conflict with its section.
+// variable of its own, with its own section.
 int __far h1;
 int hide (int h2)
 {

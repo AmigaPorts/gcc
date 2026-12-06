@@ -22,32 +22,9 @@ struct S { int __far x; };             /* { dg-error "'far' attribute can only b
 
 int g1 (int __fast a) { return a; }    /* { dg-error "'fast' attribute can only be specified for variables" } */
 
-/* A variable gets one section.  */
-extern int __far k1;
-int __chip k1;                         /* { dg-error "'chip' attribute conflicts with previous declaration" } */
-extern int __near k2;
-int __fast k2;                         /* { dg-error "'fast' attribute conflicts with previous declaration" } */
+/* A declaration gets one section.  As with the section attribute, a
+   previous declaration is not compared.  */
 int __far __chip k3;                   /* { dg-error "'chip' attribute conflicts with previous declaration" } */
-int __far k4;
-int g3 (void)
-{
-  extern int __chip k4;                /* { dg-error "'chip' attribute conflicts with previous declaration" } */
-  return k4;
-}
-
-/* The first declaration at file scope finds the extern of an earlier
-   function in the external scope: the same variable.  */
-int g4 (void)
-{
-  extern int __far k6;
-  return k6;
-}
-int __chip k6;                         /* { dg-error "'chip' attribute conflicts with previous declaration" } */
-
-/* A function of the same name is not a previous declaration of the
-   variable: only the front end's error, no conflict of sections.  */
-void k5 (void) __attribute__((section (".text.k5")));
-int __far k5;                          /* { dg-error "redeclared as different kind of symbol" } */
 
 int g2 (void)
 {

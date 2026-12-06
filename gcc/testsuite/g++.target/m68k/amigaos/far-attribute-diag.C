@@ -16,9 +16,7 @@ typedef __chip unsigned short CW;      // { dg-error "'chip' attribute can only 
 struct S { int __far x; };             // { dg-error "'far' attribute can only be specified for variables" }
 int g1 (int __fast a) { return a; }    // { dg-error "'fast' attribute can only be specified for variables" }
 
-// A variable gets one section.
-extern int __far k1;
-int __chip k1;                         // { dg-error "'chip' attribute conflicts with previous declaration" }
+// A declaration gets one section.
 int __far __chip k3;                   // { dg-error "'chip' attribute conflicts with previous declaration" }
 
 int g2 ()

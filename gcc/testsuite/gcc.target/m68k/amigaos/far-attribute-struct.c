@@ -43,7 +43,7 @@ void (* __fast fp)(void);
 [[gnu::far]] int s1;
 
 /* A static local that hides a variable, parameter, enumerator or local of
-   the same name is a variable of its own: no conflict with its section.  */
+   the same name is a variable of its own, with its own section.  */
 int __far h1;
 enum { h3 };
 int hide (int h2)
