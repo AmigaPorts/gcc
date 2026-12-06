@@ -170,7 +170,7 @@ function_info::verify_insn_changes (array_slice<insn_change *const> changes)
 // See the comment above the declaration.
 bool
 rtl_ssa::changes_are_worthwhile (array_slice<insn_change *const> changes,
-				 bool strict_p)
+				 bool strict_p, unsigned int old_entry_cost)
 {
   unsigned int old_cost = 0;
   sreal weighted_old_cost = 0;
@@ -214,6 +214,13 @@ rtl_ssa::changes_are_worthwhile (array_slice<insn_change *const> changes,
 				  * change->new_cost);
 	}
     }
+  // The cost per call is weighted like the entry block.  It takes part
+  // only when frequencies decide: for instructions that are all optimized
+  // for size, the plain costs below decide, as without it.
+  if (weighted_old_cost != 0 || weighted_new_cost != 0)
+    weighted_old_cost += old_entry_cost;
+  else
+    old_entry_cost = 0;
   bool ok_p;
   if (weighted_new_cost != weighted_old_cost)
     ok_p = weighted_new_cost < weighted_old_cost;
@@ -230,6 +237,8 @@ rtl_ssa::changes_are_worthwhile (array_slice<insn_change *const> changes,
 	  fprintf (dump_file, " %c %d", sep, change->old_cost ());
 	  sep = '+';
 	}
+      if (old_entry_cost)
+	fprintf (dump_file, " + %d per call", old_entry_cost);
       if (weighted_old_cost != 0)
 	fprintf (dump_file, " (weighted: %f)", weighted_old_cost.to_double ());
       fprintf (dump_file, ", replacement cost");

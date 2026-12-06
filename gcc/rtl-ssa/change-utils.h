@@ -117,9 +117,11 @@ recog (obstack_watermark &watermark, insn_change &change)
 // Check whether insn costs indicate that the net effect of the changes
 // in CHANGES is worthwhile.  Require a strict improvement if STRICT_P,
 // otherwise allow the new instructions to be the same cost as the old
-// instructions.
+// instructions.  OLD_ENTRY_COST is a cost that the old instructions have
+// besides their own, once per call of the function.
 bool changes_are_worthwhile (array_slice<insn_change *const> changes,
-			     bool strict_p = false);
+			     bool strict_p = false,
+			     unsigned int old_entry_cost = 0);
 
 // Like changes_are_worthwhile, but for a single change.
 inline bool
