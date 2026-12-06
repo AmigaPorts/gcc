@@ -170,10 +170,10 @@ function_info::verify_insn_changes (array_slice<insn_change *const> changes)
 // See the comment above the declaration.
 bool
 rtl_ssa::changes_are_worthwhile (array_slice<insn_change *const> changes,
-				 bool strict_p)
+				 bool strict_p, unsigned int old_entry_cost)
 {
   unsigned int old_cost = 0;
-  sreal weighted_old_cost = 0;
+  sreal weighted_old_cost = old_entry_cost;
   auto entry_count = ENTRY_BLOCK_PTR_FOR_FN (cfun)->count;
   {
     undo_recog_changes undo (0);
@@ -230,6 +230,8 @@ rtl_ssa::changes_are_worthwhile (array_slice<insn_change *const> changes,
 	  fprintf (dump_file, " %c %d", sep, change->old_cost ());
 	  sep = '+';
 	}
+      if (old_entry_cost)
+	fprintf (dump_file, " + %d per call", old_entry_cost);
       if (weighted_old_cost != 0)
 	fprintf (dump_file, " (weighted: %f)", weighted_old_cost.to_double ());
       fprintf (dump_file, ", replacement cost");
