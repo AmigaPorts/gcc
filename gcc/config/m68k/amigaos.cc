@@ -153,13 +153,31 @@ amigaos_handle_type_attribute (tree *node, tree name, tree args ATTRIBUTE_UNUSED
 	  else
 	    {
 	      warning (OPT_Wattributes, "%qs attribute only applies to data", IDENTIFIER_POINTER(name));
+	      /* chip, far and fast on a function are only warned about;
+		 amigaos_insert_attribute skips the function.  */
+	      break;
 	    }
 	}
       else
 	{
 	  if (is_attribute_p ("chip", name) || is_attribute_p ("fast", name) || is_attribute_p ("far", name))
 	    {
-	      // OK
+	      /* These place a variable in a section, so they mean nothing
+		 on a type.  The C parser gives a type the attributes that
+		 follow the closing brace of a struct, union or enum
+		 definition, as in "struct S { ... } __far v;", and those
+		 of a pointer declarator, as in "int * __far p;": in both
+		 the variable would quietly stay where it was.  */
+	      if (TYPE_P (nnn))
+		{
+		  if (warning (OPT_Wattributes,
+			       "%qE attribute ignored on type %qT",
+			       name, nnn))
+		    inform (input_location,
+			    "it applies only to variables: write it before "
+			    "the type or after the variable name");
+		  break;
+		}
 	    }
 	  else
 	    {
@@ -362,6 +380,13 @@ amigaos_insert_attribute (tree decl, tree * attr)
       && !lookup_attribute ("no_icf", *attr))
     *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
 
+  /* May be called with a type node, e.g. for attributes after the
+     closing brace of a struct definition (finish_struct applies them
+     to the record type).  amigaos_handle_type_attribute warns about
+     chip, far and fast there.  */
+  if (!DECL_P (decl))
+    return;
+
   tree t1;
   for (t1 = *attr;t1; t1 = TREE_CHAIN (t1))
     {
@@ -371,7 +396,11 @@ amigaos_insert_attribute (tree decl, tree * attr)
 
   if (is_attribute_p("chip", name) || is_attribute_p("far", name) || is_attribute_p("fast", name))
     {
-      if (TREE_TYPE(decl)->base.code == VAR_DECL)
+      /* amigaos_handle_type_attribute warns about a function.  */
+      if (TREE_CODE (decl) == FUNCTION_DECL)
+	continue;
+
+      if (TREE_CODE (decl) != VAR_DECL)
 	{
 	  error ("%qs attribute can only be specified for variables", IDENTIFIER_POINTER(name));
 	  return;
