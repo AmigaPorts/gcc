@@ -45,6 +45,7 @@ extern int errno;
 
 #include <dos/dostags.h>
 #include <proto/dos.h>
+#include <amigapath.h>
 
 /* Map a file descriptor to its AmigaDOS file handle (libnix).  */
 extern long fdtofh (int);
@@ -174,7 +175,7 @@ pex_amigaos_exec_child (struct pex_obj *obj, int flags,
   struct TagItem tags[5];
   int ntags = 0;
   size_t len;
-  char *cmd, *p;
+  char *cmd, *p, *dos_buf;
   int i, status;
   int *statuses;
 
@@ -184,7 +185,14 @@ pex_amigaos_exec_child (struct pex_obj *obj, int flags,
     len += 2 * strlen (argv[i]) + 3;
   cmd = XNEWVEC (char, len + 1);
 
-  p = append_arg (cmd, executable);
+  /* libnix converts the Unix paths its own file functions get, which is how
+     the driver finds "GCC:bin/../libexec/gcc/m68k-amigaos/16/cc1", but the
+     command name goes to dos.library as it is, and AmigaDOS has no "..".
+     Convert it as libnix does.  The arguments go to the child, whose libnix
+     converts its own paths.  */
+  dos_buf = XNEWVEC (char, strlen (executable) + 5);
+  p = append_arg (cmd, __amigapath_into (executable, dos_buf));
+  free (dos_buf);
   for (i = 1; argv[i] != NULL; i++)
     {
       *p++ = ' ';
