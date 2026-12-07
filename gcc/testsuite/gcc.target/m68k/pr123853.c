@@ -6,7 +6,7 @@
    be an integer global for the address to be folded, as in the glibc
    obstack code this was reduced from.  */
 /* { dg-do run } */
-/* { dg-options "-O2 -fomit-frame-pointer" } */
+/* { dg-options "-O2 -fomit-frame-pointer -save-temps" } */
 /* The run is the real check; this asserts the shape is gone even if a run
    passes by luck.  It only covers the path while the loops still fold a
    pre-decrement source into an indexed destination on the same register --

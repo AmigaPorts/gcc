@@ -1,5 +1,5 @@
 /* { dg-do run } */
-/* { dg-options "-O2 -m68020" } */
+/* { dg-options "-O2" } */
 
 /* Check unsigned-byte ordering, termination and independently aligned
    pointers.  Only the sign of strcmp's result is specified.  */
