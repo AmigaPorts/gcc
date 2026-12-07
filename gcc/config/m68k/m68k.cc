@@ -853,6 +853,18 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_ira_region, IRA_REGION_MIXED);
 
+  /* On the 68000 and 68010, when optimizing for size, allocate in order
+     of priority.  Chaitin-Briggs coloring gives the registers to the
+     values with the longest lives first; in a function with more values
+     than registers, the short temporaries then go through the stack or
+     an address register.  From the 68020 on,
+     m68k_ira_change_pseudo_allocno_class deals with that, and priority
+     allocation gains nothing more there; when optimizing for speed it
+     is slightly slower on the 68000 too.  */
+  if (optimize_size && TUNE_68000_10)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 flag_ira_algorithm, IRA_ALGORITHM_PRIORITY);
+
   /* The macro-fusion pairs only matter to the 68060's sched2, which keeps
      them together itself.  pass_dep_fusion would build RTL-SSA twice for
      every function, on any CPU, to move nothing.  */
