@@ -1121,6 +1121,10 @@ Allow the store merging pass to introduce unaligned stores if it is legal to do 
 Common Joined UInteger Var(param_store_merging_max_size) Init(65536) IntegerRange(1, 65536) Param Optimization
 Maximum size of a single store merging region in bytes.
 
+-param=strcpy-to-memcpy-max-length=
+Common Joined UInteger Var(param_strcpy_to_memcpy_max_length) Init(0) Param
+When optimizing for size, the length of a constant string below which strcpy becomes memcpy.
+
 -param=store-forwarding-max-distance=
 Common Joined UInteger Var(param_store_forwarding_max_distance) Init(10) IntegerRange(0, 1000) Param Optimization
 Maximum number of instruction distance that a small store forwarded to a larger load may stall. Value '0' disables the cost checks for the avoid-store-forwarding pass.

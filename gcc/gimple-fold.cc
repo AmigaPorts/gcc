@@ -2095,7 +2095,18 @@ gimple_fold_builtin_strcpy (gimple_stmt_iterator *gsi,
     }
 
   if (optimize_function_for_size_p (cfun))
-    return false;
+    {
+      /* A call to memcpy is longer than a call to strcpy.  But a target
+	 that copies a block of constant size inline can say up to which
+	 length that is worth it for a constant string.  */
+      tree max = (param_strcpy_to_memcpy_max_length
+		  ? get_maxval_strlen (src, SRK_STRLEN) : NULL_TREE);
+      if (!max
+	  || !tree_fits_uhwi_p (max)
+	  || (tree_to_uhwi (max)
+	      >= (unsigned HOST_WIDE_INT) param_strcpy_to_memcpy_max_length))
+	return false;
+    }
 
   fn = builtin_decl_implicit (BUILT_IN_MEMCPY);
   if (!fn)
