@@ -1717,6 +1717,12 @@ Whether codegen errors should be ICEs when @option{-fchecking}.
 A factor for tuning the upper bound that the swing modulo scheduler
 uses for scheduling a loop.
 
+@paindex lra-inherit-word-subregs
+@item lra-inherit-word-subregs
+When set to 0, LRA does not inherit a value that needs more than one
+hard register for an insn that accesses only some of its words.  The
+default is 1; a target may change it.
+
 @paindex lra-max-considered-reload-pseudos
 @item lra-max-considered-reload-pseudos
 The maximum number of reload pseudos that are considered during
