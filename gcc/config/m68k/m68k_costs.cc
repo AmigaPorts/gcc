@@ -1232,8 +1232,12 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
           /* The negation of a comparison is its value as 0 or 1, one
              insn (*cstore<mode>4_01) that is shorter than the comparison
              as 0 or -1: it costs what the comparison costs.  */
-          if (code == NEG && COMPARISON_P (a) && !TARGET_68020
-              && !TARGET_COLDFIRE)
+          if (code == NEG && mode == SImode
+              && ordered_comparison_operator (a, mode)
+              && (GET_MODE (XEXP (a, 0)) == QImode
+                  || GET_MODE (XEXP (a, 0)) == HImode
+                  || GET_MODE (XEXP (a, 0)) == SImode)
+              && !TARGET_68020 && !TARGET_COLDFIRE)
             return m68k_costs_engine (a, mode, code, 0, total, speed);
           if (m68k_costs_engine (a, mode, code, 0, total, speed)) {
               *total += GET_MODE_SIZE(mode) > 2 ? 12 : 8;
