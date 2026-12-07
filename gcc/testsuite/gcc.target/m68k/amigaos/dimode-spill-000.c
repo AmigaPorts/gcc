@@ -39,4 +39,4 @@ block (void)
   ctx[4] += e; ctx[5] += f; ctx[6] += g; ctx[7] += h;
 }
 
-/* { dg-final { scan-rtl-dump-not "because only some of its words are used" "reload" } } */
+/* { dg-final { scan-rtl-dump-not "because only part of it is accessed" "reload" } } */

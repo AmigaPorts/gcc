@@ -6371,7 +6371,7 @@ inherit_reload_reg (bool def_p, int original_regno,
 	  if (lra_dump_file != NULL)
 	    fprintf (lra_dump_file,
 		     "    Rejecting inheritance for %d "
-		     "because only some of its words are used\n"
+		     "because only part of it is accessed\n"
 		     "    >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n",
 		     original_regno);
 	  return false;

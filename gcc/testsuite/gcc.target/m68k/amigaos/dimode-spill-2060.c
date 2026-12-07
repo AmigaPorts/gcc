@@ -40,6 +40,6 @@ block (void)
   ctx[4] += e; ctx[5] += f; ctx[6] += g; ctx[7] += h;
 }
 
-/* { dg-final { scan-rtl-dump-not "because only some of its words are used" "reload" } } */
+/* { dg-final { scan-rtl-dump-not "because only part of it is accessed" "reload" } } */
 /* The spilled 64-bit values are still inherited into registers.  */
 /* { dg-final { scan-rtl-dump {Inheritance reuse change [0-9]+->[0-9]+ \(bb[0-9]+\):\n[^\n]*:DI} "reload" } } */
