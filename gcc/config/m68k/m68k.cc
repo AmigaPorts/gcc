@@ -420,9 +420,15 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
 #undef TARGET_HAVE_COUNT_REG_DECR_P
 #define TARGET_HAVE_COUNT_REG_DECR_P true
 
-/* 1000000000 is infinite cost in IVOPTs.  */
-/* #undef TARGET_DOLOOP_COST_FOR_GENERIC
-#define TARGET_DOLOOP_COST_FOR_GENERIC 1000000000 */
+/* What it costs IVOPTs to use the counter of dbra for something else.
+   At 0 the counter was free, and a loop that uses its index as a value
+   got the index from it, n - counter, in every iteration.  loop-doloop
+   then adds a counter of its own for dbra, so the loop had two counters
+   and a subtraction where an index that counts up is one addq.  Any
+   cost keeps the index; 1000000000, which is infinite for IVOPTs, gives
+   the same code where this was checked.  */
+#undef TARGET_DOLOOP_COST_FOR_GENERIC
+#define TARGET_DOLOOP_COST_FOR_GENERIC 1
 
 #undef TARGET_DOLOOP_COST_FOR_ADDRESS
 #define TARGET_DOLOOP_COST_FOR_ADDRESS 1
