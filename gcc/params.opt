@@ -466,8 +466,8 @@ Common Joined UInteger Var(param_lra_inheritance_ebb_probability_cutoff) Init(40
 Minimal fall-through edge probability as a percentage, used to add BB to inheritance EBB in LRA.
 
 -param=lra-inherit-word-subregs=
-Common Joined UInteger Var(param_lra_inherit_word_subregs) Init(1) IntegerRange(0, 1) Param Optimization
-Whether LRA inherits a multi-word pseudo into registers for an insn that accesses only some of its words.
+Common Joined UInteger Var(param_lra_inherit_word_subregs) Init(1) IntegerRange(0, 1) Param
+Whether LRA inherits a multi-word pseudo into registers for an insn that accesses only part of it.
 
 -param=lra-max-considered-reload-pseudos=
 Common Joined UInteger Var(param_lra_max_considered_reload_pseudos) Init(500) Param Optimization

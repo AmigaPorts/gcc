@@ -42,7 +42,7 @@ block (void)
   ctx[4] += e; ctx[5] += f; ctx[6] += g; ctx[7] += h;
 }
 
-/* { dg-final { scan-rtl-dump "Rejecting inheritance for \[0-9\]+ because only some of its words are used" "reload" } } */
+/* { dg-final { scan-rtl-dump "Rejecting inheritance for \[0-9\]+ because only part of it is accessed" "reload" } } */
 /* No spilled value is reloaded from the stack into an address register,
    by move.l or by movem.l.  */
 /* { dg-final { scan-assembler-not {(move|movem)\.l -?[0-9]*\(sp\),a[0-7]} } } */

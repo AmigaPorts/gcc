@@ -31,4 +31,4 @@ f (int n)
 /* A DImode value is inherited: the insn after a reuse line uses a DImode
    register.  */
 /* { dg-final { scan-rtl-dump {Inheritance reuse change [0-9]+->[0-9]+ \(bb[0-9]+\):\n[^\n]*:DI} "reload" } } */
-/* { dg-final { scan-rtl-dump-not "because only some of its words are used" "reload" } } */
+/* { dg-final { scan-rtl-dump-not "because only part of it is accessed" "reload" } } */
