@@ -5605,9 +5605,13 @@ determine_group_iv_cost_cond (struct ivopts_data *data,
       inv_vars = inv_vars_elim;
       inv_vars_elim = NULL;
       inv_expr = inv_expr_elim;
-      /* For doloop candidate/use pair, adjust to zero cost.  */
-      if (group->doloop_p && cand->doloop_p && elim_cost.cost > no_cost.cost)
-	cost = no_cost;
+      /* For doloop candidate/use pair, adjust to the cost of a
+	 comparison with zero of an original IV, -1 above: the doloop
+	 candidate is compared with zero too.  At zero, an original IV
+	 that counts down to zero was preferred to it, although the
+	 doloop candidate has no step cost.  */
+      if (group->doloop_p && cand->doloop_p && elim_cost.cost >= no_cost.cost)
+	cost = comp_cost (-1, 0);
     }
   else
     {
