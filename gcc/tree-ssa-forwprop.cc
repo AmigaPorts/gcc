@@ -2053,7 +2053,10 @@ simplify_builtin_memcmp (gimple_stmt_iterator *gsi_p, gcall *stmt)
 	  /* An operand that folds to a constant here is not loaded: its
 	     alignment does not count.  */
 	  unsigned align = MIN (tem1 ? leni : align1, tem2 ? leni : align2);
-	  if (align >= leni || !targetm.slow_unaligned_access (mode, align))
+	  /* The access needs the alignment of its mode, which can be
+	     less than its size.  */
+	  if (align >= MIN (leni, GET_MODE_ALIGNMENT (mode))
+	      || !targetm.slow_unaligned_access (mode, align))
 	    {
 	      res = fold_convert_loc (loc, TREE_TYPE (res),
 				      fold_build2_loc (loc, NE_EXPR,
