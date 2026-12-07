@@ -6807,9 +6807,15 @@ m68k_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
      DImode arithmetic, that is most of them.  A register that is set more
      than once, a counter or an accumulator, keeps GENERAL_REGS: an
      address register is a good place for it when the data registers are
-     full.  */
-  if (PSEUDO_REGNO_MODE (regno) == SImode
+     full.
+
+     Not on the 68000 and 68010: there a move between an address and a
+     data register is cheap next to a stack slot, and the temporaries
+     that lose the address registers cost more than the others gain.  */
+  if (TARGET_68020
+      && PSEUDO_REGNO_MODE (regno) == SImode
       && allocno_class == GENERAL_REGS && best_class == DATA_REGS
+      && df && regno < (int) DF_REG_SIZE (df)
       && DF_REG_DEF_COUNT (regno) == 1)
     return DATA_REGS;
   return allocno_class;
