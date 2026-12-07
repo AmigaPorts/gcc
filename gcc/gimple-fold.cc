@@ -2094,19 +2094,12 @@ gimple_fold_builtin_strcpy (gimple_stmt_iterator *gsi,
       return true;
     }
 
-  if (optimize_function_for_size_p (cfun))
-    {
-      /* A call to memcpy is longer than a call to strcpy.  But a target
-	 that copies a block of constant size inline can say up to which
-	 length that is worth it for a constant string.  */
-      tree max = (param_strcpy_to_memcpy_max_length
-		  ? get_maxval_strlen (src, SRK_STRLEN) : NULL_TREE);
-      if (!max
-	  || !tree_fits_uhwi_p (max)
-	  || (tree_to_uhwi (max)
-	      >= (unsigned HOST_WIDE_INT) param_strcpy_to_memcpy_max_length))
-	return false;
-    }
+  /* A call to memcpy is longer than a call to strcpy.  But a target
+     that copies a block of constant size inline can say up to which
+     length that is worth it for a constant string; see below.  */
+  if (optimize_function_for_size_p (cfun)
+      && !param_strcpy_to_memcpy_max_length)
+    return false;
 
   fn = builtin_decl_implicit (BUILT_IN_MEMCPY);
   if (!fn)
@@ -2126,6 +2119,12 @@ gimple_fold_builtin_strcpy (gimple_stmt_iterator *gsi,
     }
 
   if (!len || (!gimple_vdef (stmt) && gimple_in_ssa_p (cfun)))
+    return false;
+
+  if (optimize_function_for_size_p (cfun)
+      && (!tree_fits_uhwi_p (len)
+	  || (tree_to_uhwi (len)
+	      >= (unsigned HOST_WIDE_INT) param_strcpy_to_memcpy_max_length)))
     return false;
 
   len = fold_convert_loc (loc, size_type_node, len);

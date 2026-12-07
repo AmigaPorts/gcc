@@ -441,15 +441,6 @@ This is used to limit compilation time in this pass.
 Allow the store merging pass to introduce unaligned stores if it is legal to
 do so.
 
-@paindex strcpy-to-memcpy-max-length
-@item strcpy-to-memcpy-max-length
-When optimizing for size, a call to @code{strcpy} with a constant
-string shorter than this becomes a call to @code{memcpy}, which the
-target then expands inline.  The default is 0: such a call stays a call
-to @code{strcpy}, because a call to @code{memcpy} is longer.  A target
-that copies a block of constant size inline in less code than the call
-sets its own default.
-
 @paindex max-stores-to-merge
 @item max-stores-to-merge
 The maximum number of stores to attempt to merge into wider stores in the store
@@ -1831,6 +1822,15 @@ Maximum size of a single store merging region in bytes.
 Maximum number of instruction distance that a small store forwarded to a larger
 load may stall.  A value of 0 disables the cost checks for the
 avoid-store-forwarding pass.
+
+@paindex strcpy-to-memcpy-max-length
+@item strcpy-to-memcpy-max-length
+When optimizing for size, a call to @code{strcpy} with a constant
+string shorter than this becomes a call to @code{memcpy}, which the
+target then expands inline.  The default is 0: such a call stays a call
+to @code{strcpy}, because a call to @code{memcpy} is longer.  A target
+that copies a block of constant size inline in less code than the call
+sets its own default.
 
 @paindex hash-table-verification-limit
 @item hash-table-verification-limit

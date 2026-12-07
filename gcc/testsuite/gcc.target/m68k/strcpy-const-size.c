@@ -22,4 +22,4 @@ copy300 (char *d)
 
 /* { dg-final { scan-assembler-times "jsr _strcpy" 1 } } */
 /* { dg-final { scan-assembler-not "memcpy" } } */
-/* { dg-final { scan-assembler-times {move\.l \(a1\)\+,\(a0\)\+} 7 } } */
+/* { dg-final { scan-assembler-times {move\.l \(a[0-7]\)\+,\(a[0-7]\)\+} 7 } } */
