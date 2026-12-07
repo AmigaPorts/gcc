@@ -2744,6 +2744,15 @@ convert_mult_to_widen (gimple *stmt, gimple_stmt_iterator *gsi)
   if (!is_widening_mult_p (stmt, &type1, &rhs1, &type2, &rhs2))
     return false;
 
+  /* A multiplication by a power of 2 is a shift, or the scale of an
+     address.  As a widening multiplication it is expanded as a shift
+     too, but of an operand that was first narrowed and extended again:
+     for an operand that is narrow only by its range, as an index that
+     is known to fit, that adds an extension and gains nothing.  */
+  if ((TREE_CODE (rhs1) == INTEGER_CST && integer_pow2p (rhs1))
+      || (TREE_CODE (rhs2) == INTEGER_CST && integer_pow2p (rhs2)))
+    return false;
+
   /* if any one of rhs1 and rhs2 is subject to abnormal coalescing,
      avoid the tranform. */
   if ((TREE_CODE (rhs1) == SSA_NAME
