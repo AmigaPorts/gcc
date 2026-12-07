@@ -1130,14 +1130,11 @@ m68k_emit_setmemsi(rtx blkdest, rtx val, rtx length, rtx alignment)
   /* Above this size, the generic implementation using MOVEM is faster.
      nloops is -1 below one unrolled iteration; keep the comparison signed.
      When optimizing for size, the loop is shorter than the call at any
-     length, so it goes up to the 65536 iterations of a 16-bit dbra
-     counter, even though memset's own loop is faster on large blocks.
-     A block cleared byte by byte stops at 1 KB, as before: memset aligns
-     its pointer and stores longs, and a byte loop over more saves a few
-     bytes of code for several times the run time.  */
+     length, but it stops at 1024 stores, 4 KB in longs and 1 KB in bytes:
+     memset is faster on larger blocks, and from the 68020 on this applies
+     to every memset with a constant size, such as clearing a screen.  */
   if (nloops > m68k_block_loop_max ("M68K_SETMEMSI_MAX_NLOOPS",
-				    !for_size ? 63
-				    : bytewise ? 1023 : 65535))
+				    for_size ? 1023 : 63))
     return false;
 
   if (nloops > 0 && !m68k_stack_level_allows_loop_p ())
