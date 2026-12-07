@@ -268,10 +268,12 @@ init_cost_speed_68020 (int t[IDX_COUNT])
 /* ============================================
    68020 - SIZE
    CMA-ES tuned
-   (a shift and a divide cost one add of registers, a
-    long multiply three and a word multiply two: zero
-    made them free for every pass that asks, so ivopts
-    multiplied in loops and expmed never used a shift)
+   (a shift costs one add of registers, a long multiply
+    three, a word multiply two and a divide four: its
+    entry is one, and COST_DIV_L and COST_DIV_W multiply
+    it by 4.  Zero made them free for every pass that
+    asks, so ivopts multiplied in loops and expmed never
+    used a shift)
    ============================================ */
 static void
 init_cost_size_68020 (int t[IDX_COUNT])
@@ -374,10 +376,12 @@ init_cost_speed_68030 (int t[IDX_COUNT])
 /* ============================================
    68030 - SIZE
    real A3000 hardware, CMA-ES tuned
-   (a shift and a divide cost one add of registers, a
-    long multiply three and a word multiply two: zero
-    made them free for every pass that asks, so ivopts
-    multiplied in loops and expmed never used a shift)
+   (a shift costs one add of registers, a long multiply
+    three, a word multiply two and a divide four: its
+    entry is one, and COST_DIV_L and COST_DIV_W multiply
+    it by 4.  Zero made them free for every pass that
+    asks, so ivopts multiplied in loops and expmed never
+    used a shift)
    ============================================ */
 static void
 init_cost_size_68030 (int t[IDX_COUNT])
@@ -480,10 +484,12 @@ init_cost_speed_68040 (int t[IDX_COUNT])
 /* ============================================
    68040 - SIZE
    CMA-ES tuned
-   (a shift and a divide cost one add of registers, a
-    long multiply three and a word multiply two: zero
-    made them free for every pass that asks, so ivopts
-    multiplied in loops and expmed never used a shift)
+   (a shift costs one add of registers, a long multiply
+    three, a word multiply two and a divide four: its
+    entry is one, and COST_DIV_L and COST_DIV_W multiply
+    it by 4.  Zero made them free for every pass that
+    asks, so ivopts multiplied in loops and expmed never
+    used a shift)
    ============================================ */
 static void
 init_cost_size_68040 (int t[IDX_COUNT])
@@ -586,10 +592,12 @@ init_cost_speed_68060 (int t[IDX_COUNT])
 /* ============================================
    68060 - SIZE
    CMA-ES tuned
-   (a shift and a divide cost one add of registers, a
-    long multiply three and a word multiply two: zero
-    made them free for every pass that asks, so ivopts
-    multiplied in loops and expmed never used a shift)
+   (a shift costs one add of registers, a long multiply
+    three, a word multiply two and a divide four: its
+    entry is one, and COST_DIV_L and COST_DIV_W multiply
+    it by 4.  Zero made them free for every pass that
+    asks, so ivopts multiplied in loops and expmed never
+    used a shift)
    ============================================ */
 static void
 init_cost_size_68060 (int t[IDX_COUNT])
@@ -1097,9 +1105,10 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
                  a register, 6 bytes in all.  For a constant 2^k + 1 or
                  2^k - 1, as 3, 5, 7 or 9, the chain is one shift and one
                  addition or subtraction: no longer than that, and several
-                 times as fast from the 68020 to the 68040.  The tables
-                 have the shifts at 0 too, so only these constants are
-                 priced above their chain; any other stays muls.l.  */
+                 times as fast from the 68020 to the 68040.  This was added
+                 when the size tables had the multiply and the shifts at
+                 0.  They have costs now, and this comes on top of them;
+                 it is kept because the costs were measured with it.  */
               if ((TARGET_68020 || TARGET_COLDFIRE)
                   && mode == SImode && CONST_INT_P (b))
                 {
@@ -1141,7 +1150,8 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
 		*total += libcall_cost;
 	      else
 		*total += GET_MODE_SIZE (mode) > 2 ? COST_DIV_L : COST_DIV_W;
-	      /* The size tables have the divide at 0.  divs.l by a constant
+	      /* This was added when the size tables had the divide at 0; it
+		 has a cost now, and this comes on top of it.  divs.l by a constant
 		 is 4 bytes and needs the constant in a register: as long as
 		 three additions, so not "cheap" for expand_divmod, which
 		 asks for two.  A signed division by a power of two is then
@@ -1470,8 +1480,9 @@ m68k_costs_engine_di (rtx x, machine_mode mode, int outer_code,
     *total *= 2;
   /* A logical shift of a DImode register by 32 or more is, as one insn,
      the SImode shift of one word, a move of it to the other word and a
-     clear: ashldi_const and lshrdi_const emit them.  The size tables have
-     the shifts at 0, so it came out free.  lower-subreg splits such a
+     clear: ashldi_const and lshrdi_const emit them.  The size tables had
+     the shifts at 0, and those of the 68000 still have, so it came out
+     free.  lower-subreg splits such a
      shift into its SImode parts when the whole costs no less than they
      do, and at -Os it kept it whole: its operand then stays a DImode
      pseudo, both words of which are loaded and copied where one is
