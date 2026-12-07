@@ -853,18 +853,6 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_ira_region, IRA_REGION_MIXED);
 
-  /* On the 68000 and 68010, when optimizing for size, allocate in order
-     of priority.  Chaitin-Briggs coloring gives the registers to the
-     values with the longest lives first; in a function with more values
-     than registers, the short temporaries then go through the stack or
-     an address register.  From the 68020 on,
-     m68k_ira_change_pseudo_allocno_class deals with that, and priority
-     allocation gains nothing more there; when optimizing for speed it
-     is slightly slower on the 68000 too.  */
-  if (optimize_size && TUNE_68000_10)
-    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
-			 flag_ira_algorithm, IRA_ALGORITHM_PRIORITY);
-
   /* The macro-fusion pairs only matter to the 68060's sched2, which keeps
      them together itself.  pass_dep_fusion would build RTL-SSA twice for
      every function, on any CPU, to move nothing.  */
@@ -957,6 +945,19 @@ m68k_optimization_defaults (void)
 	param_early_inlining_insns
 	  = global_options_init.x_param_early_inlining_insns;
     }
+  /* On the 68000 and 68010, when optimizing for size, allocate in order
+     of priority.  Chaitin-Briggs coloring gives the registers to the
+     values with the longest lives first; in a function with more values
+     than registers, the short temporaries then go through the stack or
+     an address register.  From the 68020 on,
+     m68k_ira_change_pseudo_allocno_class deals with that, and priority
+     allocation gains nothing more there; when optimizing for speed it
+     is slightly slower on the 68000 too.  Set it both ways: this is an
+     option of each function, and a function that optimizes for speed in
+     a file that optimizes for size gets the coloring again.  */
+  if (!OPTION_SET_P (flag_ira_algorithm))
+    flag_ira_algorithm = (optimize_size && TUNE_68000_10
+			  ? IRA_ALGORITHM_PRIORITY : IRA_ALGORITHM_CB);
 }
 
 /* Implement TARGET_OVERRIDE_OPTIONS_AFTER_CHANGE.  */
