@@ -72,43 +72,7 @@ amigaos_callconv_comp_type_attributes (const_tree type1, const_tree type2)
 					type2, args2 ? args2 : args1) ? 1 : 2;
 }
 
-/* Return zero if the attributes on TYPE1 and TYPE2 are incompatible,
- one if they are compatible, and two if they are nearly compatible
- (which causes a warning to be generated). */
-
-/* Not registered as TARGET_COMP_TYPE_ATTRIBUTES, and not to be: it returns
-   0, which C makes an incompatible-pointer-types error.  AmigaOS uses
-   amigaos_callconv_comp_type_attributes.  */
-int
-amigaos_comp_type_attributes (const_tree type1, const_tree type2)
-{
-  DPRINTF((stderr, "m68k_comp_type_attributes\n"));
-  tree attrs1 = TYPE_ATTRIBUTES(type1);
-
-  tree chip1 = lookup_attribute("chip", attrs1);
-  tree fast1 = lookup_attribute("fast", attrs1);
-  tree far1 = lookup_attribute("far", attrs1);
-
-  tree attrs2 = TYPE_ATTRIBUTES(type2);
-
-  tree chip2 = lookup_attribute("chip", attrs2);
-  tree fast2 = lookup_attribute("fast", attrs2);
-  tree far2 = lookup_attribute("far", attrs2);
-
-  if (chip1)
-    return chip2 && !fast2 && !far2;
-
-  if (fast1)
-    return !chip2 && fast2 && !far2;
-
-  if (far1)
-    return !chip2 && !fast2 && far2;
-
-  return !chip2 && !fast2 && !far2;
-}
-/* end-GG-local */
-
-/* Handle a regparm, stkparm, saveds attribute;
+/* Handle a saveds, entrypoint or saveallregs attribute;
  arguments as in struct attribute_spec.handler.  */
 tree
 amigaos_handle_type_attribute (tree *node, tree name, tree args ATTRIBUTE_UNUSED, int flags ATTRIBUTE_UNUSED, bool *no_add_attrs)
@@ -117,53 +81,38 @@ amigaos_handle_type_attribute (tree *node, tree name, tree args ATTRIBUTE_UNUSED
   do
     { // while (0);
       DPRINTF((stderr, "%p with treecode %d\n", node, TREE_CODE(nnn)));
-      if (TREE_CODE (nnn) == FUNCTION_DECL || TREE_CODE (nnn) == FUNCTION_TYPE || TREE_CODE (nnn) == METHOD_TYPE)
+      /* type_req and fn_type_req: decl_attributes passes only function
+	 types.  */
+      gcc_checking_assert (FUNC_OR_METHOD_TYPE_P (nnn));
+      if (is_attribute_p ("stackext", name))
 	{
-	  if (is_attribute_p ("stackext", name))
+	  if (lookup_attribute ("interrupt", TYPE_ATTRIBUTES(nnn)))
 	    {
-	      if (lookup_attribute ("interrupt", TYPE_ATTRIBUTES(nnn)))
-		{
-		  error ("%<stackext%> and %<interrupt%> are mutually exclusive");
-		  break;
-		}
-	    }
-	  else if (is_attribute_p ("saveds", name))
-	    {
-	      if (flag_pic < 3)
-		{
-		  warning (OPT_Wattributes, "%qs attribute is only usable with fbaserel", IDENTIFIER_POINTER(name));
-		}
-	    }
-	  else if (is_attribute_p ("entrypoint", name))
-	    {
-	      if (lookup_attribute ("saveallregs", TYPE_ATTRIBUTES(nnn)))
-		{
-		  error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
-		  break;
-		}
-	    }
-	  else if (is_attribute_p ("saveallregs", name))
-	    {
-	      if (lookup_attribute ("entrypoint", TYPE_ATTRIBUTES(nnn)))
-		{
-		  error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
-		  break;
-		}
-	    }
-	  else
-	    {
-	      warning (OPT_Wattributes, "%qs attribute only applies to data", IDENTIFIER_POINTER(name));
+	      error ("%<stackext%> and %<interrupt%> are mutually exclusive");
+	      break;
 	    }
 	}
-      else
+      else if (is_attribute_p ("saveds", name))
 	{
-	  if (is_attribute_p ("chip", name) || is_attribute_p ("fast", name) || is_attribute_p ("far", name))
+	  if (flag_pic < 3)
 	    {
-	      // OK
+	      warning (OPT_Wattributes, "%qs attribute is only usable with fbaserel", IDENTIFIER_POINTER(name));
 	    }
-	  else
+	}
+      else if (is_attribute_p ("entrypoint", name))
+	{
+	  if (lookup_attribute ("saveallregs", TYPE_ATTRIBUTES(nnn)))
 	    {
-	      warning (OPT_Wattributes, "%qs attribute only applies to functions", IDENTIFIER_POINTER(name));
+	      error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
+	      break;
+	    }
+	}
+      else if (is_attribute_p ("saveallregs", name))
+	{
+	  if (lookup_attribute ("entrypoint", TYPE_ATTRIBUTES(nnn)))
+	    {
+	      error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
+	      break;
 	    }
 	}
       return NULL_TREE ;
@@ -361,51 +310,71 @@ amigaos_insert_attribute (tree decl, tree * attr)
 	  || lookup_attribute ("saveds", TYPE_ATTRIBUTES (TREE_TYPE (decl))))
       && !lookup_attribute ("no_icf", *attr))
     *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
+}
 
-  tree t1;
-  for (t1 = *attr;t1; t1 = TREE_CHAIN (t1))
+/* Handle a chip, fast or far attribute; arguments as in struct
+   attribute_spec.handler.  They place a variable in a section, as the
+   section attribute does, and like it they require a declaration: one
+   after the '*' of "int * __far p;" is handed on to p.  */
+
+tree
+amigaos_handle_section_attribute (tree *node, tree name,
+				  tree args ATTRIBUTE_UNUSED,
+				  int flags ATTRIBUTE_UNUSED,
+				  bool *no_add_attrs)
+{
+  tree decl = *node;
+  const char *section_name;
+
+  *no_add_attrs = true;
+
+  /* Only a warning, so that SAS/C declarations such as
+     "extern __far void f (void);" keep compiling.  */
+  if (TREE_CODE (decl) == FUNCTION_DECL)
     {
-  tree name = TREE_PURPOSE(t1);
-  if (name->base.code != IDENTIFIER_NODE)
-	  continue;
-
-  if (is_attribute_p("chip", name) || is_attribute_p("far", name) || is_attribute_p("fast", name))
-    {
-      if (TREE_TYPE(decl)->base.code == VAR_DECL)
-	{
-	  error ("%qs attribute can only be specified for variables", IDENTIFIER_POINTER(name));
-	  return;
-	}
-
-      if (! TREE_STATIC (decl) && ! DECL_EXTERNAL (decl))
-	{
-	  error ("%qs attribute cannot be specified for local variables", IDENTIFIER_POINTER(name));
-	  return;
-	}
-
-      char const * section_name;
-      if (is_attribute_p("chip", name))
-	section_name = AMIGA_CHIP_SECTION_NAME;
-      else if (is_attribute_p("fast", name))
-	section_name = AMIGA_FAST_SECTION_NAME;
-      else
-	section_name = AMIGA_FAR_SECTION_NAME;
-
-      /* The decl may have already been given a section attribute from
-	     a previous declaration.  Ensure they match.  */
-      if (DECL_SECTION_NAME (decl) == NULL)
-	set_decl_section_name(decl, section_name);
-      else if (strcmp (DECL_SECTION_NAME (decl), section_name) )
-	{
-	  error_at (DECL_SOURCE_LOCATION(decl),
-		  "%qs attribute conflicts with previous declaration", IDENTIFIER_POINTER(name));
-	}
+      warning (OPT_Wattributes, "%qE attribute only applies to data", name);
+      return NULL_TREE;
     }
+
+  if (!VAR_P (decl))
+    {
+      error_at (DECL_SOURCE_LOCATION (decl),
+		"%qE attribute only applies to variables with static "
+		"storage duration", name);
+      return NULL_TREE;
+    }
+
+  if (!TREE_STATIC (decl) && !DECL_EXTERNAL (decl))
+    {
+      error_at (DECL_SOURCE_LOCATION (decl),
+		"%qE attribute cannot be specified for local variables", name);
+      return NULL_TREE;
+    }
+
+  if (is_attribute_p ("chip", name))
+    section_name = AMIGA_CHIP_SECTION_NAME;
+  else if (is_attribute_p ("fast", name))
+    section_name = AMIGA_FAST_SECTION_NAME;
+  else if (is_attribute_p ("far", name))
+    section_name = AMIGA_FAR_SECTION_NAME;
   else
+    gcc_unreachable ();
+
+  /* The attributes of one declaration must agree ("int __far __chip x;").
+     A previous declaration is not compared: the variable gets the section
+     of its last declaration that has one.  */
+  const char *old_section_name = DECL_SECTION_NAME (decl);
+  if (old_section_name && strcmp (old_section_name, section_name) != 0)
     {
-//      warning (OPT_Wattributes, "%'%s%' attribute unknown", IDENTIFIER_POINTER(name));
+      error ("%qE attribute conflicts with section %qs of %q+D", name,
+	     old_section_name, decl);
+      return NULL_TREE;
     }
-    }
+
+  if (!DECL_SECTION_NAME (decl))
+    set_decl_section_name (decl, section_name);
+  *no_add_attrs = false;
+  return NULL_TREE;
 }
 
 /* Constructors and destructors with a priority.  The startup code walks

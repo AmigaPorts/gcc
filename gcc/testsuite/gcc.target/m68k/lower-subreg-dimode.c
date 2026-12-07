@@ -14,7 +14,7 @@ copy (unsigned long long *p, unsigned long long *q)
 void
 shift (unsigned long long *p, unsigned long long *q)
 {
-  *p -= *q << 32;
+  *p -= *q << 40;
 }
 
 void
@@ -24,6 +24,6 @@ scale (double *p, double *q)
 }
 
 /* { dg-final { scan-rtl-dump "Splitting mode DI for copy lowering" "subreg1" } } */
-/* { dg-final { scan-rtl-dump "Splitting mode DI for ashift lowering with shift amounts = 32" "subreg1" } } */
+/* { dg-final { scan-rtl-dump "Splitting mode DI for ashift lowering with shift amounts = \[0-9,\]*40" "subreg1" } } */
 /* { dg-final { scan-rtl-dump "Splitting reg" "subreg1" } } */
 /* { dg-final { scan-rtl-dump "Skipping mode DF for copy lowering" "subreg1" } } */

@@ -5,7 +5,7 @@
 ;; =========================================================================
 ;; DOLOOP PIPELINE FOR M68K (HI/SI COMBINED)
 ;; =========================================================================
-;; The loop end is m68k.md's dbne_hi or dbne_si. Their "+d*g" makes IRA
+;; The loop end is m68k.md's dbne_hi or dbne_si. Their "+d,*g" makes IRA
 ;; cost the counter as a data register, for dbra, and still accepts an
 ;; address register or a stack slot when the data registers run out.
 (define_expand "doloop_end"

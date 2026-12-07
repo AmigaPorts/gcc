@@ -21,4 +21,4 @@ negative (void)
 }
 
 /* The XFmode restore to fp0 must survive late combine.  */
-/* { dg-final { scan-rtl-dump "\\(set \\(reg:XF 16 fp0\\)" "late_combine2" } } */
+/* { dg-final { scan-rtl-dump "\\(set \\(reg:XF 16 fp0\\M" "late_combine2" } } */

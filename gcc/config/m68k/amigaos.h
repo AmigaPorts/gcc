@@ -224,9 +224,9 @@ while (0)
 /* { name, min_len, max_len, decl_req, type_req, fn_type_req, affects_type_identity, handler, exclude
      } */
 #define SUBTARGET_ATTRIBUTES                                            \
-  { "chip", 0, 0, false, true, false, false, amigaos_handle_type_attribute, NULL }, \
-  { "fast", 0, 0, false, true, false, false, amigaos_handle_type_attribute, NULL }, \
-  { "far",  0, 0, false, true, false, false, amigaos_handle_type_attribute, NULL }, \
+  { "chip", 0, 0, true, false, false, false, amigaos_handle_section_attribute, NULL }, \
+  { "fast", 0, 0, true, false, false, false, amigaos_handle_section_attribute, NULL }, \
+  { "far",  0, 0, true, false, false, false, amigaos_handle_section_attribute, NULL }, \
   { "saveds", 0, 0, false, true, true, false, amigaos_handle_type_attribute, NULL }, \
   { "entrypoint", 0, 0, false, true, true, false, amigaos_handle_type_attribute, NULL }, \
   { "saveallregs", 0, 0, false, true, true, false, amigaos_handle_type_attribute, NULL },

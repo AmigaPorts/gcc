@@ -22,6 +22,7 @@
 load_lib gcc-dg.exp
 load_lib c-torture.exp
 load_lib torture-options.exp
+load_lib m68k-dg.exp
 
 if { ![istarget m68k-*-amigaos*] } {
     return
@@ -49,14 +50,7 @@ proc amigaos_runtest { runtest tests } {
 }
 
 # Codegen (scan-assembler) tests.  Each fixes its own -O and CPU via
-# dg-options, so a single run is enough.  A board that pins a CPU or FPU
-# would change the test's: in its cflags, which come after dg-options on
-# the command line (volamos-fpu: -m68020 -m68881), or in its variant
-# (volamos/-m68020-60/-m68881), which comes before and still changes the
-# code: the FPU stays on, and -m68020-60 -m68000 is not -m68000.
-# Both are dropped here, and so are the board's -fbaserel, -resident and
-# their 32-bit forms: base-relative code calls, jumps and addresses its data
-# differently, and the tests about it ask for it in their own dg-options.
+# dg-options, so a single run is enough.
 # The runtime test and its companion are handled separately below.
 dg-init
 set scan_tests {}
@@ -66,18 +60,8 @@ foreach f [lsort [glob -nocomplain $srcdir/$subdir/*.c]] {
 	lappend scan_tests $f
     }
 }
-global board_info
-set tboard [target_info name]
-foreach flagsvar {cflags multilib_flags} {
-    if { [board_info $tboard exists $flagsvar] } {
-	set saved_flags($flagsvar) [board_info $tboard $flagsvar]
-	regsub -all {(-m680[0-9]+(-[0-9]+)?|-mcpu=\S+|-march=\S+|-mtune=\S+|-m68881|-msoft-float|-mhard-float|-fbaserel(32)?|-resident(32)?)(?=\s|$)} $saved_flags($flagsvar) "" scan_flags
-	set board_info($tboard,$flagsvar) $scan_flags
-    }
-}
-amigaos_runtest dg-runtest $scan_tests
-foreach flagsvar [array names saved_flags] {
-    set board_info($tboard,$flagsvar) $saved_flags($flagsvar)
+m68k_without_board_cpu {
+    amigaos_runtest dg-runtest $scan_tests
 }
 
 # Multilib selection.  Every spelling of a 68020-class or better CPU must

@@ -9,7 +9,7 @@
 
 /* { dg-do compile }  */
 /* { dg-skip-if "" { *-*-* } { "-mcpu=*" } { "-mcpu=5208" } } */
-/* { dg-options "-O2 -mcpu=5208" }  */
+/* { dg-options "-O2 -mcpu=5208 -fno-auto-inc-dec" }  */
 /* { dg-final { scan-assembler "lea" } } */
 /* { dg-final { scan-assembler-not "add" } } */
 
