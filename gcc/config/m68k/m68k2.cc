@@ -1005,8 +1005,9 @@ m68k_block_loop_begin (HOST_WIDE_INT nloops, rtx looplabel)
   machine_mode mode = TARGET_COLDFIRE ? SImode : HImode;
   rtx counter = gen_reg_rtx (mode);
 
-  /* m68k_block_loop_max keeps a word counter within its range.  */
-  gcc_assert (mode == SImode || nloops <= 65535);
+  /* The expanders open a loop only for a second iteration or more, and
+     m68k_block_loop_max keeps a word counter within its range.  */
+  gcc_assert (nloops > 0 && (mode == SImode || nloops <= 65535));
 
   emit_move_insn (counter, gen_int_mode (nloops, mode));
   do_pending_stack_adjust ();
@@ -1017,7 +1018,8 @@ m68k_block_loop_begin (HOST_WIDE_INT nloops, rtx looplabel)
 /* Return the largest NLOOPS a block expander may pass to
    m68k_block_loop_begin: the environment variable NAME if it is set,
    DFLT otherwise.  A word counter runs at most 65536 iterations, so an
-   override above 65535 must not wrap it.  */
+   override above 65535 must not wrap it; ColdFire's long counter is
+   bounded by the int the expanders count in.  */
 
 static HOST_WIDE_INT
 m68k_block_loop_max (char const *name, unsigned HOST_WIDE_INT dflt)
@@ -1026,6 +1028,8 @@ m68k_block_loop_max (char const *name, unsigned HOST_WIDE_INT dflt)
 
   if (!TARGET_COLDFIRE && max > 65535)
     max = 65535;
+  else if (max > INT_MAX)
+    max = INT_MAX;
   return max;
 }
 
@@ -1128,9 +1132,9 @@ m68k_emit_setmemsi(rtx blkdest, rtx val, rtx length, rtx alignment)
      When optimizing for size, the loop is shorter than the call at any
      length, so it goes up to the 65536 iterations of a 16-bit dbra
      counter, even though memset's own loop is faster on large blocks.
-     A block cleared byte by byte stops at 4 KB: memset aligns its pointer
-     and stores longs, and a byte loop over more saves a few bytes of code
-     for several times the run time.  */
+     A block cleared byte by byte stops at 1 KB, as before: memset aligns
+     its pointer and stores longs, and a byte loop over more saves a few
+     bytes of code for several times the run time.  */
   if (nloops > m68k_block_loop_max ("M68K_SETMEMSI_MAX_NLOOPS",
 				    !for_size ? 63
 				    : bytewise ? 1023 : 65535))
