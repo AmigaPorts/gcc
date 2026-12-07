@@ -6798,6 +6798,20 @@ m68k_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
   if (PSEUDO_REGNO_MODE (regno) == XFmode
       && allocno_class == ALL_REGS && best_class == FP_REGS)
     return FP_REGS;
+  /* A temporary that is best in a data register gets the class of the
+     data registers alone.  In GENERAL_REGS it counts as trivially
+     colorable among fourteen registers and is colored last, when values
+     with longer lives have the data registers: it then takes an address
+     register and is copied to a data register for every shift or logical
+     operation.  Where many such temporaries are live at once, as with
+     DImode arithmetic, that is most of them.  A register that is set more
+     than once, a counter or an accumulator, keeps GENERAL_REGS: an
+     address register is a good place for it when the data registers are
+     full.  */
+  if (PSEUDO_REGNO_MODE (regno) == SImode
+      && allocno_class == GENERAL_REGS && best_class == DATA_REGS
+      && DF_REG_DEF_COUNT (regno) == 1)
+    return DATA_REGS;
   return allocno_class;
 }
 
