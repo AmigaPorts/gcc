@@ -268,9 +268,10 @@ init_cost_speed_68020 (int t[IDX_COUNT])
 /* ============================================
    68020 - SIZE
    CMA-ES tuned
-   (mul/div/shift zeroed: -Os cares about instruction
-    count, not cycles; zero them to prefer the
-    single-instruction form over shift/add chains)
+   (a shift and a divide cost one add of registers, a
+    long multiply three and a word multiply two: zero
+    made them free for every pass that asks, so ivopts
+    multiplied in loops and expmed never used a shift)
    ============================================ */
 static void
 init_cost_size_68020 (int t[IDX_COUNT])
@@ -294,11 +295,11 @@ init_cost_size_68020 (int t[IDX_COUNT])
     set_cost (t, IDX_PLUS_REG_CONSTL,             39);
     set_cost (t, IDX_PLUS_OTHER,                  15);
     set_cost (t, IDX_LOGIC_REG_CONST,             30);
-    set_cost (t, IDX_SHIFT_CONST,                  0);  /* zeroed for -Os */
-    set_cost (t, IDX_SHIFT_CONST_W,                0);  /* zeroed for -Os */
+    set_cost (t, IDX_SHIFT_CONST,                 12);
+    set_cost (t, IDX_SHIFT_CONST_W,               12);
     set_cost (t, IDX_CALL_OTHER,                  12);
-    set_cost (t, IDX_DIV_L,                        0);  /* zeroed for -Os */
-    set_cost (t, IDX_DIV_W,                        0);  /* zeroed for -Os */
+    set_cost (t, IDX_DIV_L,                       12);
+    set_cost (t, IDX_DIV_W,                       12);
     set_cost (t, IDX_LSL_SHIFT,                    0);  /* zeroed for -Os */
     set_cost (t, IDX_LSL_SHIFT_STEP,               0);  /* zeroed for -Os */
     set_cost (t, IDX_MEM_LONG_EXTRA,              16);
@@ -314,8 +315,8 @@ init_cost_size_68020 (int t[IDX_COUNT])
     set_cost (t, IDX_MULT_68000_BITS,              0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_TRANS,             0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_WORD_BASE,         0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_LONG_MUL,          0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_WORD_MUL,          0);  /* zeroed for -Os */
+    set_cost (t, IDX_MULT_68000_LONG_MUL,         36);
+    set_cost (t, IDX_MULT_68000_WORD_MUL,         24);
     set_cost (t, IDX_EXTEND_EXTRA,                 2);
 }
 
@@ -373,9 +374,10 @@ init_cost_speed_68030 (int t[IDX_COUNT])
 /* ============================================
    68030 - SIZE
    real A3000 hardware, CMA-ES tuned
-   (mul/div/shift zeroed: -Os cares about instruction
-    count, not cycles; zero them to prefer the
-    single-instruction form over shift/add chains)
+   (a shift and a divide cost one add of registers, a
+    long multiply three and a word multiply two: zero
+    made them free for every pass that asks, so ivopts
+    multiplied in loops and expmed never used a shift)
    ============================================ */
 static void
 init_cost_size_68030 (int t[IDX_COUNT])
@@ -399,11 +401,11 @@ init_cost_size_68030 (int t[IDX_COUNT])
     set_cost (t, IDX_PLUS_REG_CONSTL,             25);
     set_cost (t, IDX_PLUS_OTHER,                  31);
     set_cost (t, IDX_LOGIC_REG_CONST,             16);
-    set_cost (t, IDX_SHIFT_CONST,                  0);  /* zeroed for -Os */
-    set_cost (t, IDX_SHIFT_CONST_W,                0);  /* zeroed for -Os */
+    set_cost (t, IDX_SHIFT_CONST,                 13);
+    set_cost (t, IDX_SHIFT_CONST_W,               13);
     set_cost (t, IDX_CALL_OTHER,                  14);
-    set_cost (t, IDX_DIV_L,                        0);  /* zeroed for -Os */
-    set_cost (t, IDX_DIV_W,                        0);  /* zeroed for -Os */
+    set_cost (t, IDX_DIV_L,                       13);
+    set_cost (t, IDX_DIV_W,                       13);
     set_cost (t, IDX_LSL_SHIFT,                    0);  /* zeroed for -Os */
     set_cost (t, IDX_LSL_SHIFT_STEP,               0);  /* zeroed for -Os */
     set_cost (t, IDX_MEM_LONG_EXTRA,              19);
@@ -419,8 +421,8 @@ init_cost_size_68030 (int t[IDX_COUNT])
     set_cost (t, IDX_MULT_68000_BITS,              0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_TRANS,             0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_WORD_BASE,         0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_LONG_MUL,          0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_WORD_MUL,          0);  /* zeroed for -Os */
+    set_cost (t, IDX_MULT_68000_LONG_MUL,         39);
+    set_cost (t, IDX_MULT_68000_WORD_MUL,         26);
     set_cost (t, IDX_EXTEND_EXTRA,                 7);
 }
 
@@ -478,9 +480,10 @@ init_cost_speed_68040 (int t[IDX_COUNT])
 /* ============================================
    68040 - SIZE
    CMA-ES tuned
-   (mul/div/shift zeroed: -Os cares about instruction
-    count, not cycles; zero them to prefer the
-    single-instruction form over shift/add chains)
+   (a shift and a divide cost one add of registers, a
+    long multiply three and a word multiply two: zero
+    made them free for every pass that asks, so ivopts
+    multiplied in loops and expmed never used a shift)
    ============================================ */
 static void
 init_cost_size_68040 (int t[IDX_COUNT])
@@ -504,11 +507,11 @@ init_cost_size_68040 (int t[IDX_COUNT])
     set_cost (t, IDX_PLUS_REG_CONSTL,              7);
     set_cost (t, IDX_PLUS_OTHER,                   9);
     set_cost (t, IDX_LOGIC_REG_CONST,              4);
-    set_cost (t, IDX_SHIFT_CONST,                  0);  /* zeroed for -Os */
-    set_cost (t, IDX_SHIFT_CONST_W,                0);  /* zeroed for -Os */
+    set_cost (t, IDX_SHIFT_CONST,                  9);
+    set_cost (t, IDX_SHIFT_CONST_W,                9);
     set_cost (t, IDX_CALL_OTHER,                  36);
-    set_cost (t, IDX_DIV_L,                        0);  /* zeroed for -Os */
-    set_cost (t, IDX_DIV_W,                        0);  /* zeroed for -Os */
+    set_cost (t, IDX_DIV_L,                        9);
+    set_cost (t, IDX_DIV_W,                        9);
     set_cost (t, IDX_LSL_SHIFT,                    0);  /* zeroed for -Os */
     set_cost (t, IDX_LSL_SHIFT_STEP,               0);  /* zeroed for -Os */
     set_cost (t, IDX_MEM_LONG_EXTRA,               6);
@@ -524,8 +527,8 @@ init_cost_size_68040 (int t[IDX_COUNT])
     set_cost (t, IDX_MULT_68000_BITS,              0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_TRANS,             0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_WORD_BASE,         0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_LONG_MUL,          0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_WORD_MUL,          0);  /* zeroed for -Os */
+    set_cost (t, IDX_MULT_68000_LONG_MUL,         27);
+    set_cost (t, IDX_MULT_68000_WORD_MUL,         18);
     set_cost (t, IDX_EXTEND_EXTRA,                38);
 }
 
@@ -583,9 +586,10 @@ init_cost_speed_68060 (int t[IDX_COUNT])
 /* ============================================
    68060 - SIZE
    CMA-ES tuned
-   (mul/div/shift zeroed: -Os cares about instruction
-    count, not cycles; zero them to prefer the
-    single-instruction form over shift/add chains)
+   (a shift and a divide cost one add of registers, a
+    long multiply three and a word multiply two: zero
+    made them free for every pass that asks, so ivopts
+    multiplied in loops and expmed never used a shift)
    ============================================ */
 static void
 init_cost_size_68060 (int t[IDX_COUNT])
@@ -609,11 +613,11 @@ init_cost_size_68060 (int t[IDX_COUNT])
     set_cost (t, IDX_PLUS_REG_CONSTL,             12);
     set_cost (t, IDX_PLUS_OTHER,                  17);
     set_cost (t, IDX_LOGIC_REG_CONST,              5);
-    set_cost (t, IDX_SHIFT_CONST,                  0);  /* zeroed for -Os */
-    set_cost (t, IDX_SHIFT_CONST_W,                0);  /* zeroed for -Os */
+    set_cost (t, IDX_SHIFT_CONST,                 23);
+    set_cost (t, IDX_SHIFT_CONST_W,               23);
     set_cost (t, IDX_CALL_OTHER,                  37);
-    set_cost (t, IDX_DIV_L,                        0);  /* zeroed for -Os */
-    set_cost (t, IDX_DIV_W,                        0);  /* zeroed for -Os */
+    set_cost (t, IDX_DIV_L,                       23);
+    set_cost (t, IDX_DIV_W,                       23);
     set_cost (t, IDX_LSL_SHIFT,                    0);  /* zeroed for -Os */
     set_cost (t, IDX_LSL_SHIFT_STEP,               0);  /* zeroed for -Os */
     set_cost (t, IDX_MEM_LONG_EXTRA,               0);
@@ -629,8 +633,8 @@ init_cost_size_68060 (int t[IDX_COUNT])
     set_cost (t, IDX_MULT_68000_BITS,              0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_TRANS,             0);  /* zeroed for -Os */
     set_cost (t, IDX_MULT_68000_WORD_BASE,         0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_LONG_MUL,          0);  /* zeroed for -Os */
-    set_cost (t, IDX_MULT_68000_WORD_MUL,          0);  /* zeroed for -Os */
+    set_cost (t, IDX_MULT_68000_LONG_MUL,         69);
+    set_cost (t, IDX_MULT_68000_WORD_MUL,         46);
     set_cost (t, IDX_EXTEND_EXTRA,                40);
 }
 
