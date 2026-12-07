@@ -81,43 +81,39 @@ amigaos_handle_type_attribute (tree *node, tree name, tree args ATTRIBUTE_UNUSED
   do
     { // while (0);
       DPRINTF((stderr, "%p with treecode %d\n", node, TREE_CODE(nnn)));
-      if (TREE_CODE (nnn) == FUNCTION_DECL || TREE_CODE (nnn) == FUNCTION_TYPE || TREE_CODE (nnn) == METHOD_TYPE)
+      /* type_req and fn_type_req: decl_attributes passes only function
+	 types.  */
+      gcc_checking_assert (FUNC_OR_METHOD_TYPE_P (nnn));
+      if (is_attribute_p ("stackext", name))
 	{
-	  if (is_attribute_p ("stackext", name))
+	  if (lookup_attribute ("interrupt", TYPE_ATTRIBUTES(nnn)))
 	    {
-	      if (lookup_attribute ("interrupt", TYPE_ATTRIBUTES(nnn)))
-		{
-		  error ("%<stackext%> and %<interrupt%> are mutually exclusive");
-		  break;
-		}
-	    }
-	  else if (is_attribute_p ("saveds", name))
-	    {
-	      if (flag_pic < 3)
-		{
-		  warning (OPT_Wattributes, "%qs attribute is only usable with fbaserel", IDENTIFIER_POINTER(name));
-		}
-	    }
-	  else if (is_attribute_p ("entrypoint", name))
-	    {
-	      if (lookup_attribute ("saveallregs", TYPE_ATTRIBUTES(nnn)))
-		{
-		  error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
-		  break;
-		}
-	    }
-	  else if (is_attribute_p ("saveallregs", name))
-	    {
-	      if (lookup_attribute ("entrypoint", TYPE_ATTRIBUTES(nnn)))
-		{
-		  error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
-		  break;
-		}
+	      error ("%<stackext%> and %<interrupt%> are mutually exclusive");
+	      break;
 	    }
 	}
-      else
+      else if (is_attribute_p ("saveds", name))
 	{
-	  warning (OPT_Wattributes, "%qs attribute only applies to functions", IDENTIFIER_POINTER(name));
+	  if (flag_pic < 3)
+	    {
+	      warning (OPT_Wattributes, "%qs attribute is only usable with fbaserel", IDENTIFIER_POINTER(name));
+	    }
+	}
+      else if (is_attribute_p ("entrypoint", name))
+	{
+	  if (lookup_attribute ("saveallregs", TYPE_ATTRIBUTES(nnn)))
+	    {
+	      error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
+	      break;
+	    }
+	}
+      else if (is_attribute_p ("saveallregs", name))
+	{
+	  if (lookup_attribute ("entrypoint", TYPE_ATTRIBUTES(nnn)))
+	    {
+	      error ("%<entrypoint%> and %<saveallregs%> are mutually exclusive");
+	      break;
+	    }
 	}
       return NULL_TREE ;
     }
@@ -332,7 +328,8 @@ amigaos_handle_section_attribute (tree *node, tree name,
 
   *no_add_attrs = true;
 
-  /* Only a warning, as before: code that compiled keeps compiling.  */
+  /* Only a warning, so that SAS/C declarations such as
+     "extern __far void f (void);" keep compiling.  */
   if (TREE_CODE (decl) == FUNCTION_DECL)
     {
       warning (OPT_Wattributes, "%qE attribute only applies to data", name);
@@ -341,13 +338,16 @@ amigaos_handle_section_attribute (tree *node, tree name,
 
   if (!VAR_P (decl))
     {
-      error ("%qE attribute can only be specified for variables", name);
+      error_at (DECL_SOURCE_LOCATION (decl),
+		"%qE attribute only applies to variables with static "
+		"storage duration", name);
       return NULL_TREE;
     }
 
   if (!TREE_STATIC (decl) && !DECL_EXTERNAL (decl))
     {
-      error ("%qE attribute cannot be specified for local variables", name);
+      error_at (DECL_SOURCE_LOCATION (decl),
+		"%qE attribute cannot be specified for local variables", name);
       return NULL_TREE;
     }
 
@@ -360,14 +360,14 @@ amigaos_handle_section_attribute (tree *node, tree name,
   else
     gcc_unreachable ();
 
-  /* Another attribute of this declaration may already have given it a
-     section.  Ensure they match.  As for the section attribute, a
-     previous declaration is not compared: the front end gives the
-     variable the section of its last declaration that has one.  */
+  /* The attributes of one declaration must agree ("int __far __chip x;").
+     A previous declaration is not compared: the variable gets the section
+     of its last declaration that has one.  */
   const char *old_section_name = DECL_SECTION_NAME (decl);
   if (old_section_name && strcmp (old_section_name, section_name) != 0)
     {
-      error ("%qE attribute conflicts with previous declaration", name);
+      error ("%qE attribute conflicts with section %qs of %q+D", name,
+	     old_section_name, decl);
       return NULL_TREE;
     }
 

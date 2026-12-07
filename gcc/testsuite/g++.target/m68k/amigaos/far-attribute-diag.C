@@ -8,16 +8,18 @@
 struct Late { int b[21]; } __far c5;   // { dg-warning "'far' attribute does not apply to types" }
 int * __chip * pp;                     // { dg-warning "'chip' attribute does not apply to types" }
 
-// On a function it is only a warning.
+// On a function it is only a warning (on a definition it used to be an
+// error).
 extern __far void f1 (void);           // { dg-warning "'far' attribute only applies to data" }
 void __fast f2 (void) { }              // { dg-warning "'fast' attribute only applies to data" }
 
-typedef __chip unsigned short CW;      // { dg-error "'chip' attribute can only be specified for variables" }
-struct S { int __far x; };             // { dg-error "'far' attribute can only be specified for variables" }
-int g1 (int __fast a) { return a; }    // { dg-error "'fast' attribute can only be specified for variables" }
+typedef __chip unsigned short CW;      // { dg-error "'chip' attribute only applies to variables with static storage duration" }
+struct S { int __far x; };             // { dg-error "'far' attribute only applies to variables with static storage duration" }
+int g1 (int __fast a) { return a; }    // { dg-error "'fast' attribute only applies to variables with static storage duration" }
 
 // A declaration gets one section.
-int __far __chip k3;                   // { dg-error "'chip' attribute conflicts with previous declaration" }
+int __far __chip k3;                   // { dg-error "'chip' attribute conflicts with section '.datafar' of 'k3'" }
+int __near __far k4;                   // { dg-error "'far' attribute conflicts with section '.data' of 'k4'" }
 
 int g2 ()
 {

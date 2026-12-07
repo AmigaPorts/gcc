@@ -4,10 +4,20 @@
 
 // { dg-do compile { target c++11 } }
 // { dg-options "-fbaserel -Os -Wall" }
-// gas gets ".section .bssfar", vasm "section .bss_far,bss".
-// { dg-final { scan-assembler "section \\.bss_?far" } }
-// { dg-final { scan-assembler "section \\.bss_?chip" } }
-// { dg-final { scan-assembler "section \\.bss_?fast" } }
+// Each variable is in its section: gas ".section .bssfar", vasm
+// "section .bss_far,bss", maybe followed by an alignment.
+// { dg-final { scan-assembler {section \.bss_?far[^\n]*\n(?:\t[^\n]*\n)?_c1:} } }
+// { dg-final { scan-assembler {section \.bss_?chip[^\n]*\n(?:\t[^\n]*\n)?_c3:} } }
+// { dg-final { scan-assembler {section \.bss_?far[^\n]*\n(?:\t[^\n]*\n)?_v1:} } }
+// { dg-final { scan-assembler {section \.bss_?far[^\n]*\n(?:\t[^\n]*\n)?_v2:} } }
+// { dg-final { scan-assembler {section \.bss_?chip[^\n]*\n(?:\t[^\n]*\n)?_p1:} } }
+// { dg-final { scan-assembler {section \.bss_?fast[^\n]*\n(?:\t[^\n]*\n)?_s1:} } }
+// { dg-final { scan-assembler {section \.bss_?far[^\n]*\n(?:\t[^\n]*\n)?__ZN1N2n1E:} } }
+// { dg-final { scan-assembler {section \.bss_?chip[^\n]*\n(?:\t[^\n]*\n)?__ZN1T2m1E:} } }
+// { dg-final { scan-assembler {section \.bss_?far[^\n]*\n(?:\t[^\n]*\n)?_h1:} } }
+// { dg-final { scan-assembler {section \.bss_?chip[^\n]*\n(?:\t[^\n]*\n)?__ZZ4hideiE2h1:} } }
+// { dg-final { scan-assembler {section \.bss_?fast[^\n]*\n(?:\t[^\n]*\n)?__ZZ4hideiE2h2:} } }
+// { dg-final { scan-assembler {section \.bss_?far[^\n]*\n(?:\t[^\n]*\n)?_e1:} } }
 // Every variable that get reads is far, chip or fast, so it is addressed
 // absolutely and never through the base register.
 // { dg-final { scan-assembler-not "\\(a4\\)" } }
