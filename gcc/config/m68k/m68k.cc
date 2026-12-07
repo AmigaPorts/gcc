@@ -6970,7 +6970,10 @@ m68k_function_value (const_tree valtype, const_tree func ATTRIBUTE_UNUSED)
 static bool
 m68k_slow_unaligned_access (machine_mode, unsigned int)
 {
-  return STRICT_ALIGNMENT && !TARGET_68020;
+  /* -mstrict-align on the command line still means what it says.  */
+  if (TARGET_68020 && !(target_flags_explicit & MASK_STRICT_ALIGNMENT))
+    return false;
+  return STRICT_ALIGNMENT;
 }
 
 /* Worker function for TARGET_RETURN_IN_MEMORY.  */
