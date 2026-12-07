@@ -1233,7 +1233,12 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
              insn (*cstore<mode>4_01) that is shorter than the comparison
              as 0 or -1: it costs what the comparison costs.  */
           if (code == NEG && mode == SImode
-              && ordered_comparison_operator (a, mode)
+              && (GET_RTX_CLASS (GET_CODE (a)) == RTX_COMPARE
+                  || GET_RTX_CLASS (GET_CODE (a)) == RTX_COMM_COMPARE)
+              && GET_CODE (a) != UNORDERED && GET_CODE (a) != ORDERED
+              && GET_CODE (a) != LTGT && GET_CODE (a) != UNEQ
+              && GET_CODE (a) != UNGE && GET_CODE (a) != UNGT
+              && GET_CODE (a) != UNLE && GET_CODE (a) != UNLT
               && (GET_MODE (XEXP (a, 0)) == QImode
                   || GET_MODE (XEXP (a, 0)) == HImode
                   || GET_MODE (XEXP (a, 0)) == SImode)
