@@ -6970,7 +6970,8 @@ m68k_function_value (const_tree valtype, const_tree func ATTRIBUTE_UNUSED)
 static bool
 m68k_slow_unaligned_access (machine_mode mode, unsigned int align)
 {
-  if (TARGET_68020)
+  /* -mstrict-align on the command line still means what it says.  */
+  if (TARGET_68020 && !(target_flags_explicit & MASK_STRICT_ALIGNMENT))
     return false;
   /* The 68000 and 68010 trap on a word or a long at an odd address
      only.  At an even address it is legal and no slower: a block that

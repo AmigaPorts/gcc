@@ -2028,17 +2028,8 @@ simplify_builtin_memcmp (gimple_stmt_iterator *gsi_p, gcall *stmt)
       leni *= CHAR_TYPE_SIZE;
       unsigned align1 = get_pointer_alignment (arg1);
       unsigned align2 = get_pointer_alignment (arg2);
-      /* An operand whose bytes are known folds to a constant below and
-	 is not loaded: its alignment does not count.  */
-      unsigned HOST_WIDE_INT nbytes;
-      if (getbyterep (arg1, &nbytes) && nbytes >= leni / CHAR_TYPE_SIZE)
-	align1 = leni;
-      if (getbyterep (arg2, &nbytes) && nbytes >= leni / CHAR_TYPE_SIZE)
-	align2 = leni;
-      unsigned align = MIN (align1, align2);
       scalar_int_mode mode;
-      if (int_mode_for_size (leni, 1).exists (&mode)
-	  && (align >= leni || !targetm.slow_unaligned_access (mode, align)))
+      if (int_mode_for_size (leni, 1).exists (&mode))
 	{
 	  location_t loc = gimple_location (stmt);
 	  tree type, off;
@@ -2055,20 +2046,23 @@ simplify_builtin_memcmp (gimple_stmt_iterator *gsi_p, gcall *stmt)
 	  if (TYPE_ALIGN (type2) > align2)
 	    type2 = build_aligned_type (type2, align2);
 
-	  arg1 = build2_loc (loc, MEM_REF, type1, arg1, off);
-	  arg2 = build2_loc (loc, MEM_REF, type2, arg2, off);
-	  tree tem1 = fold_const_aggregate_ref (arg1);
-	  if (tem1)
-	    arg1 = tem1;
-	  tree tem2 = fold_const_aggregate_ref (arg2);
-	  if (tem2)
-	    arg2 = tem2;
-	  res = fold_convert_loc (loc, TREE_TYPE (res),
-				  fold_build2_loc (loc, NE_EXPR,
-						   boolean_type_node,
-						   arg1, arg2));
-	  gimplify_and_update_call_from_tree (gsi_p, res);
-	  return true;
+	  tree ref1 = build2_loc (loc, MEM_REF, type1, arg1, off);
+	  tree ref2 = build2_loc (loc, MEM_REF, type2, arg2, off);
+	  tree tem1 = fold_const_aggregate_ref (ref1);
+	  tree tem2 = fold_const_aggregate_ref (ref2);
+	  /* An operand that folds to a constant here is not loaded: its
+	     alignment does not count.  */
+	  unsigned align = MIN (tem1 ? leni : align1, tem2 ? leni : align2);
+	  if (align >= leni || !targetm.slow_unaligned_access (mode, align))
+	    {
+	      res = fold_convert_loc (loc, TREE_TYPE (res),
+				      fold_build2_loc (loc, NE_EXPR,
+						       boolean_type_node,
+						       tem1 ? tem1 : ref1,
+						       tem2 ? tem2 : ref2));
+	      gimplify_and_update_call_from_tree (gsi_p, res);
+	      return true;
+	    }
 	}
     }
 

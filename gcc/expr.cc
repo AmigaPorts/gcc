@@ -2651,19 +2651,20 @@ emit_block_cmp_hints (rtx x, rtx y, rtx len, tree len_type, rtx target,
     return const0_rtx;
 
   gcc_assert (MEM_P (x) && MEM_P (y));
-  /* With Y_CFN the pieces of Y are constants and Y is not loaded: its
-     alignment does not count.  */
-  unsigned int align = (y_cfn ? MEM_ALIGN (x)
-			: MIN (MEM_ALIGN (x), MEM_ALIGN (y)));
+  unsigned int align = MIN (MEM_ALIGN (x), MEM_ALIGN (y));
   gcc_assert (align >= BITS_PER_UNIT);
+  /* By pieces, with Y_CFN, the pieces of Y are constants and Y is not
+     loaded: its alignment does not count there.  cmpmem and the loop
+     below load Y, and take ALIGN.  */
+  unsigned int by_pieces_align = y_cfn ? MEM_ALIGN (x) : align;
 
   x = adjust_address (x, BLKmode, 0);
   y = adjust_address (y, BLKmode, 0);
 
   if (equality_only
       && CONST_INT_P (len)
-      && can_do_by_pieces (INTVAL (len), align, COMPARE_BY_PIECES))
-    result = compare_by_pieces (x, y, INTVAL (len), target, align,
+      && can_do_by_pieces (INTVAL (len), by_pieces_align, COMPARE_BY_PIECES))
+    result = compare_by_pieces (x, y, INTVAL (len), target, by_pieces_align,
 				y_cfn, y_cfndata);
   else
     result = emit_block_cmp_via_cmpmem (x, y, len, len_type, target, align);
