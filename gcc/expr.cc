@@ -1428,8 +1428,9 @@ op_by_pieces_d::op_by_pieces_d (unsigned int max_pieces, rtx to,
     gcc_unreachable ();
 
   m_offset = m_reverse ? len : 0;
+  /* FROM is not loaded when its pieces come from FROM_CFN.  */
   align = MIN (to ? MEM_ALIGN (to) : align,
-	       from ? MEM_ALIGN (from) : align);
+	       from && !from_cfn ? MEM_ALIGN (from) : align);
 
   /* If copying requires more than two move insns,
      copy addresses to registers (to make displacements shorter)
@@ -2650,7 +2651,10 @@ emit_block_cmp_hints (rtx x, rtx y, rtx len, tree len_type, rtx target,
     return const0_rtx;
 
   gcc_assert (MEM_P (x) && MEM_P (y));
-  unsigned int align = MIN (MEM_ALIGN (x), MEM_ALIGN (y));
+  /* With Y_CFN the pieces of Y are constants and Y is not loaded: its
+     alignment does not count.  */
+  unsigned int align = (y_cfn ? MEM_ALIGN (x)
+			: MIN (MEM_ALIGN (x), MEM_ALIGN (y)));
   gcc_assert (align >= BITS_PER_UNIT);
 
   x = adjust_address (x, BLKmode, 0);

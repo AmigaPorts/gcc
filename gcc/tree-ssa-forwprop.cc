@@ -2028,6 +2028,13 @@ simplify_builtin_memcmp (gimple_stmt_iterator *gsi_p, gcall *stmt)
       leni *= CHAR_TYPE_SIZE;
       unsigned align1 = get_pointer_alignment (arg1);
       unsigned align2 = get_pointer_alignment (arg2);
+      /* An operand whose bytes are known folds to a constant below and
+	 is not loaded: its alignment does not count.  */
+      unsigned HOST_WIDE_INT nbytes;
+      if (getbyterep (arg1, &nbytes) && nbytes >= leni / CHAR_TYPE_SIZE)
+	align1 = leni;
+      if (getbyterep (arg2, &nbytes) && nbytes >= leni / CHAR_TYPE_SIZE)
+	align2 = leni;
       unsigned align = MIN (align1, align2);
       scalar_int_mode mode;
       if (int_mode_for_size (leni, 1).exists (&mode)
