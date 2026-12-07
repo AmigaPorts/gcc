@@ -216,6 +216,7 @@ static bool m68k_return_in_memory (const_tree, const_tree);
 #endif
 static void m68k_output_dwarf_dtprel (FILE *, int, rtx) ATTRIBUTE_UNUSED;
 static void m68k_trampoline_init (rtx, tree, rtx);
+static bool m68k_slow_unaligned_access (machine_mode, unsigned int);
 static poly_int64 m68k_return_pops_args (tree, tree, poly_int64);
 static rtx m68k_delegitimize_address (rtx);
 extern void m68k_function_arg_advance (cumulative_args_t,
@@ -361,6 +362,9 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
 
 #undef TARGET_FUNCTION_OK_FOR_SIBCALL
 #define TARGET_FUNCTION_OK_FOR_SIBCALL m68k_ok_for_sibcall_p
+
+#undef TARGET_SLOW_UNALIGNED_ACCESS
+#define TARGET_SLOW_UNALIGNED_ACCESS m68k_slow_unaligned_access
 
 #if M68K_HONOR_TARGET_STRICT_ALIGNMENT
 #undef TARGET_RETURN_IN_MEMORY
@@ -6953,6 +6957,20 @@ m68k_function_value (const_tree valtype, const_tree func ATTRIBUTE_UNUSED)
     return gen_rtx_REG (mode, A0_REG);
   else
     return gen_rtx_REG (mode, D0_REG);
+}
+
+/* Implement TARGET_SLOW_UNALIGNED_ACCESS.  STRICT_ALIGNMENT is set for
+   every m68k but ColdFire, because the 68000 and 68010 trap on a word or
+   a long at an odd address.  From the 68020 on they do not: such an
+   access is at most a few clocks slower, and much faster than the bytes
+   it replaces.  The default of this hook is STRICT_ALIGNMENT, with which
+   a block that is only byte aligned was compared, and stored by pieces,
+   one byte at a time on every CPU.  */
+
+static bool
+m68k_slow_unaligned_access (machine_mode, unsigned int)
+{
+  return STRICT_ALIGNMENT && !TARGET_68020;
 }
 
 /* Worker function for TARGET_RETURN_IN_MEMORY.  */
