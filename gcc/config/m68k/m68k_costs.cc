@@ -1464,6 +1464,19 @@ m68k_costs_engine_di (rtx x, machine_mode mode, int outer_code,
   if (r && mode == DImode
       && !m68k_widening_mult_p (x) && !m68k_widening_mult_high_p (x))
     *total *= 2;
+  /* A logical shift of a DImode register by 32 or more is, as one insn,
+     the SImode shift of one word, a move of it to the other word and a
+     clear: ashldi_const and lshrdi_const emit them.  The size tables have
+     the shifts at 0, so it came out free.  lower-subreg splits such a
+     shift into its SImode parts when the whole costs no less than they
+     do, and at -Os it kept it whole: its operand then stays a DImode
+     pseudo, both words of which are loaded and copied where one is
+     used.  */
+  if (r && !speed && mode == DImode
+      && (GET_CODE (x) == ASHIFT || GET_CODE (x) == LSHIFTRT)
+      && CONST_INT_P (XEXP (x, 1))
+      && INTVAL (XEXP (x, 1)) >= 32)
+    *total += 2 * (COST_TABLE[IDX_REG_SRC] + COST_TABLE[IDX_REG_DST]);
   return r;
 }
 
