@@ -6198,6 +6198,48 @@ static bitmap_head check_only_regs;
    current EBB.  */
 static bitmap_head invalid_invariant_regs;
 
+/* Return true if X refers to pseudo REGNO only through SUBREGs, and these
+   together leave some bytes of REGNO untouched.  Return false if X does not
+   refer to REGNO, refers to all of it (as a whole REG, through a SUBREG at
+   least as large as REGNO, or through SUBREGs that together cover it), or
+   if the bytes cannot be counted.  */
+static bool
+partial_reg_access_p (rtx x, int regno)
+{
+  unsigned HOST_WIDE_INT size;
+  if (!GET_MODE_SIZE (PSEUDO_REGNO_MODE (regno)).is_constant (&size)
+      || size > HOST_BITS_PER_WIDE_INT)
+    return false;
+
+  unsigned HOST_WIDE_INT all
+    = (size == HOST_BITS_PER_WIDE_INT
+       ? HOST_WIDE_INT_M1U : (HOST_WIDE_INT_1U << size) - 1);
+  unsigned HOST_WIDE_INT covered = 0;
+  bool seen = false;
+  subrtx_iterator::array_type array;
+  FOR_EACH_SUBRTX (iter, array, x, NONCONST)
+    {
+      const_rtx y = *iter;
+      if (SUBREG_P (y) && REG_P (SUBREG_REG (y))
+	  && (int) REGNO (SUBREG_REG (y)) == regno)
+	{
+	  unsigned HOST_WIDE_INT offset, outer_size;
+	  if (!SUBREG_BYTE (y).is_constant (&offset)
+	      || !GET_MODE_SIZE (GET_MODE (y)).is_constant (&outer_size))
+	    return false;
+	  if (outer_size >= size)
+	    covered = all;
+	  else if (offset < size)
+	    covered |= ((HOST_WIDE_INT_1U << outer_size) - 1) << offset;
+	  seen = true;
+	  iter.skip_subrtxes ();
+	}
+      else if (REG_P (y) && (int) REGNO (y) == regno)
+	return false;
+    }
+  return seen && (covered & all) != all;
+}
+
 /* Do inheritance transformations for insn INSN, which defines (if
    DEF_P) or uses ORIGINAL_REGNO.  NEXT_USAGE_INSNS specifies which
    instruction in the EBB next uses ORIGINAL_REGNO; it has the same
@@ -6301,6 +6343,39 @@ inherit_reload_reg (bool def_p, int original_regno,
 		   "    >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n");
 	}
       return false;
+    }
+  /* An inheritance pseudo for a multi-word pseudo holds all its words in
+     hard registers until the next usage, even when INSN or the next usage
+     accesses only some of them: that costs as many loads as the separate
+     reloads would, and the registers it holds force the other reloads in
+     between into extra copies.  Some targets, where a memory operand is
+     about as cheap as a register, are better off without it.
+
+     Only the patterns of INSN and of the next usage are looked at.  A
+     reload move that copies the whole pseudo is therefore not judged by
+     the insn that consumes its reload pseudo: that would mean following
+     the reload pseudo (and any copies of it) to its user.  On m68k, the
+     only target that clears the param, such a move was always used as a
+     whole in the code measured (SHA-512 and gcc.c-torture/compile), and
+     the subreg reloads checked here are where the extra copies came
+     from.  */
+  if (!param_lra_inherit_word_subregs
+      && ira_reg_class_max_nregs[rclass][GET_MODE (original_reg)] > 1)
+    {
+      rtx_insn *use_insn = skip_usage_debug_insns (next_usage_insns);
+
+      if (partial_reg_access_p (PATTERN (insn), original_regno)
+	  || (use_insn != NULL
+	      && partial_reg_access_p (PATTERN (use_insn), original_regno)))
+	{
+	  if (lra_dump_file != NULL)
+	    fprintf (lra_dump_file,
+		     "    Rejecting inheritance for %d "
+		     "because only some of its words are used\n"
+		     "    >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n",
+		     original_regno);
+	  return false;
+	}
     }
   new_reg = lra_create_new_reg (GET_MODE (original_reg), original_reg,
 				rclass, NULL, "inheritance");
