@@ -1,6 +1,8 @@
 /* { dg-do assemble } */
 /* { dg-options "-Os -fomit-frame-pointer -m68040" } */
-/* { dg-final { object-size text <= 30 } } */
+/* Hunks are padded to a multiple of 4 bytes.  */
+/* { dg-final { object-size text <= 30 { target { ! m68k-*-amigaos* } } } } */
+/* { dg-final { object-size text <= 32 { target m68k-*-amigaos* } } } */
 
 struct kobject {
         unsigned int b7:1;
