@@ -1087,6 +1087,22 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
               *total += f;
           } else {
               *total += GET_MODE_SIZE(mode) > 2 ? COST_TABLE[IDX_MULT_68000_LONG_MUL] : COST_TABLE[IDX_MULT_68000_WORD_MUL];
+              /* The size tables have the multiply at 0: one instruction
+                 is shorter than a chain of shifts and additions.  But
+                 muls.l by a constant is 4 bytes and needs the constant in
+                 a register, 6 bytes in all.  For a constant 2^k + 1 or
+                 2^k - 1, as 3, 5, 7 or 9, the chain is one shift and one
+                 addition or subtraction: no longer than that, and several
+                 times as fast from the 68020 to the 68040.  The tables
+                 have the shifts at 0 too, so only these constants are
+                 priced above their chain; any other stays muls.l.  */
+              if ((TARGET_68020 || TARGET_COLDFIRE)
+                  && mode == SImode && CONST_INT_P (b))
+                {
+                  unsigned HOST_WIDE_INT n = absu_hwi (INTVAL (b));
+                  if (n >= 3 && (pow2p_hwi (n - 1) || pow2p_hwi (n + 1)))
+                    *total += 4 * COST_TABLE[IDX_PLUS_REG_REG];
+                }
           }
 	  /* A 68020/30 long multiply by a constant also needs the immediate
 	     source or a register holding it.  Include that cost when
@@ -1121,6 +1137,16 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
 		*total += libcall_cost;
 	      else
 		*total += GET_MODE_SIZE (mode) > 2 ? COST_DIV_L : COST_DIV_W;
+	      /* The size tables have the divide at 0.  divs.l by a constant
+		 is 4 bytes and needs the constant in a register: as long as
+		 three additions, so not "cheap" for expand_divmod, which
+		 asks for two.  A signed division by a power of two is then
+		 the sign test, an addition and asr: 2 to 4 bytes more, and
+		 about 80 cycles fewer on the 68020 and 68030.  */
+	      if (!speed && !libcall && code == DIV
+		  && mode == SImode && CONST_INT_P (XEXP (x, 1))
+		  && pow2p_hwi (absu_hwi (INTVAL (XEXP (x, 1)))))
+		*total += 3 * COST_TABLE[IDX_PLUS_REG_REG];
 	      return true;
 	    }
 	  if (libcall)
