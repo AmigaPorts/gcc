@@ -17,11 +17,11 @@ copy260 (char *d, const char *s)
 }
 
 /* A word aligned block goes up to the 65536 iterations of the dbra
-   counter.  70001 longs are more than that with one move per iteration,
-   so the loop moves four and one single move follows it, rather than a
-   call.  */
+   counter.  140001 longs are more than that with two moves per
+   iteration, so the loop moves four and one single move follows it,
+   rather than a call.  */
 
-struct big { long v[70001]; };
+struct big { long v[140001]; };
 
 void
 copybig (struct big *d, const struct big *s)

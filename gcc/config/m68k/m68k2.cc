@@ -1317,13 +1317,20 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
      127).  So one move per iteration is the shortest loop, 8 to 10
      bytes.  Four moves are 6 bytes more, still shorter than the call,
      and twice as fast on the 68040.  They are used when they leave no
-     single moves behind the loop, and when one move per iteration would
-     need more iterations than the counter allows: then up to 3 single
-     moves follow the loop, which is still shorter than the call.  */
+     single moves behind the loop, and when two moves per iteration
+     would need more iterations than the counter allows.  Otherwise the
+     loop has two moves, 2 bytes more than one, and at most one single
+     move follows it.  With one move per iteration dbra ran for every
+     long.  A block that is copied byte by byte keeps four moves from
+     65 bytes on, as before.  */
   if (for_size && size > 0 && size <= 7)
     n = size;
-  else if (for_size && (size % 4 == 0 || size - 1 > max_nloops))
+  else if (for_size
+	   && (size % 4 == 0
+	       || (bytewise ? size - 1 : size / 2 - 1) > max_nloops))
     n = 4;
+  else if (for_size)
+    n = 2;
 
   int nloops = size / n - 1;
 
