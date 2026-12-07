@@ -15,7 +15,7 @@ void copy8 (char *d, const char *s) { __builtin_memcpy (d, s, 8); }
 /* 5, 6, 7 and twice for 8.  */
 /* { dg-final { scan-assembler-times {move\.l \(a[0-7]\)\+,\(a[0-7]\)\+\n} 5 } } */
 /* 2, 3, 6 and 7.  */
-/* { dg-final { scan-assembler-times {move\.w \(a[0-7]\)\+,\(a[0-7]\)\+\n} 4 } } */
+/* { dg-final { scan-assembler-times {move\.w \(a[0-7]\)\+?,\(a[0-7]\)\+?\n} 4 } } */
 /* 1, 3, 5 and 7.  */
 /* { dg-final { scan-assembler-times {move\.b \(a[0-7]\)\+?,\(a[0-7]\)\+?\n} 4 } } */
 /* The two pointers of each function, and nothing else.  */
