@@ -965,7 +965,12 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
      struct must not turn a 48 KB memset into thousands of stores
      (c-c++-common/torture/builtin-clear-padding-2.c at -Os).  */
   if (align >= 16) align = 32;
-  /* Above 8 bytes a call came out smaller on the projects measured.  */
+  /* When optimizing for size, a block above 8 bytes goes to the block
+     expanders, m68k_emit_movmemsi and m68k_emit_setmemsi, which emit up
+     to 7 straight moves or a dbra loop.  The limit of 8 was chosen when
+     such a block became a call, which came out smaller than the pieces
+     on the projects measured; it has not been measured against the
+     expanders' moves and loops.  */
   unsigned HOST_WIDE_INT max = get_env_uint ("M68K_BY_PIECES_MAX",
 					     speed_p ? 48 : 8);
   return size * 32 <= max * align;
@@ -985,6 +990,55 @@ m68k_stack_level_allows_loop_p (void)
 {
   return (inhibit_defer_pop == 0
 	  && known_eq (stack_pointer_delta, pending_stack_adjust));
+}
+
+/* Start a counted loop of the block expanders, whose body runs NLOOPS + 1
+   times, and put LOOPLABEL at its head.  Return the counter, which
+   m68k_block_loop_end takes.
+
+   ColdFire has no dbra, and dbne_hi is not available there: it counts a
+   long with dbne_si, which is subq.l and a branch on the borrow.  */
+
+static rtx
+m68k_block_loop_begin (HOST_WIDE_INT nloops, rtx looplabel)
+{
+  machine_mode mode = TARGET_COLDFIRE ? SImode : HImode;
+  rtx counter = gen_reg_rtx (mode);
+
+  /* m68k_block_loop_max keeps a word counter within its range.  */
+  gcc_assert (mode == SImode || nloops <= 65535);
+
+  emit_move_insn (counter, gen_int_mode (nloops, mode));
+  do_pending_stack_adjust ();
+  emit_label (looplabel);
+  return counter;
+}
+
+/* Return the largest NLOOPS a block expander may pass to
+   m68k_block_loop_begin: the environment variable NAME if it is set,
+   DFLT otherwise.  A word counter runs at most 65536 iterations, so an
+   override above 65535 must not wrap it.  */
+
+static HOST_WIDE_INT
+m68k_block_loop_max (char const *name, unsigned HOST_WIDE_INT dflt)
+{
+  unsigned HOST_WIDE_INT max = get_env_uint (name, dflt);
+
+  if (!TARGET_COLDFIRE && max > 65535)
+    max = 65535;
+  return max;
+}
+
+/* Close the loop that m68k_block_loop_begin opened with COUNTER and
+   LOOPLABEL.  */
+
+static void
+m68k_block_loop_end (rtx counter, rtx looplabel)
+{
+  if (GET_MODE (counter) == SImode)
+    emit_jump_insn (gen_dbne_si (counter, looplabel));
+  else
+    emit_jump_insn (gen_dbne_hi (counter, looplabel));
 }
 
 int
@@ -1071,10 +1125,15 @@ m68k_emit_setmemsi(rtx blkdest, rtx val, rtx length, rtx alignment)
 
   /* Above this size, the generic implementation using MOVEM is faster.
      nloops is -1 below one unrolled iteration; keep the comparison signed.
-     When optimizing for size, blocks above 4 KB still go to memset, whose
-     loop is faster than this one.  */
-  if (nloops > (HOST_WIDE_INT) get_env_uint ("M68K_SETMEMSI_MAX_NLOOPS",
-					     for_size ? 1023 : 63))
+     When optimizing for size, the loop is shorter than the call at any
+     length, so it goes up to the 65536 iterations of a 16-bit dbra
+     counter, even though memset's own loop is faster on large blocks.
+     A block cleared byte by byte stops at 4 KB: memset aligns its pointer
+     and stores longs, and a byte loop over more saves a few bytes of code
+     for several times the run time.  */
+  if (nloops > m68k_block_loop_max ("M68K_SETMEMSI_MAX_NLOOPS",
+				    !for_size ? 63
+				    : bytewise ? 1023 : 65535))
     return false;
 
   if (nloops > 0 && !m68k_stack_level_allows_loop_p ())
@@ -1086,12 +1145,8 @@ m68k_emit_setmemsi(rtx blkdest, rtx val, rtx length, rtx alignment)
     single += n;
   else if (nloops > 0)
     {
-      rtx counter = gen_reg_rtx(HImode);
-      rtx looplabel = gen_label_rtx();
-
-      emit_move_insn(counter, GEN_INT(nloops));
-      do_pending_stack_adjust ();
-      emit_label(looplabel);
+      rtx looplabel = gen_label_rtx ();
+      rtx counter = m68k_block_loop_begin (nloops, looplabel);
 
       int count = n;
       while (count-- > 0)
@@ -1100,7 +1155,7 @@ m68k_emit_setmemsi(rtx blkdest, rtx val, rtx length, rtx alignment)
           add_reg_note(insn, REG_INC, regdst);
         }
 
-      emit_jump_insn(gen_dbne_hi(counter, looplabel));
+      m68k_block_loop_end (counter, looplabel);
     }
 
   while (single-- > 0)
@@ -1136,7 +1191,8 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
 {
   int align = INTVAL(alignment);
   int size = INTVAL(length);
-  int n = optimize_insn_for_size_p () ? 4 : 16;
+  const bool for_size = optimize_insn_for_size_p ();
+  int n = for_size ? 1 : 16;
 
   rtx regsrc = XEXP(blksrc, 0);
   rtx regdst = XEXP(blkdest, 0);
@@ -1240,13 +1296,37 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
                                          : gen_rtx_POST_INC(SImode, regdst));
     }
 
-  /* 4. The entire loop unrolling infrastructure remains unchanged! */
+  /* nloops is -1 below one unrolled iteration; keep the comparisons
+     signed.  When optimizing for size, a loop goes up to the 65536
+     iterations of a 16-bit dbra counter.  A block copied byte by byte
+     stops at 64 iterations as when optimizing for speed: memcpy aligns
+     its pointers and moves longs, and a byte loop over kilobytes saves a
+     few bytes of code for several times the run time.  */
+  const HOST_WIDE_INT max_nloops
+    = m68k_block_loop_max ("M68K_MOVMEMSI_MAX_NLOOPS",
+			   for_size && !bytewise ? 65535 : 63);
+
+  /* When optimizing for size, up to 7 moves go straight, as in
+     m68k_emit_setmemsi, and more are a dbra loop.  The call to memcpy
+     pushes three arguments, pops them again and clobbers all call-used
+     registers, about 18 bytes and more.  A move through (An)+ or -(An)
+     is 2 bytes; the loop adds the counter, 2 bytes with moveq up to 127
+     iterations and 4 bytes above, and the 4-byte dbra (on ColdFire,
+     subq.l and a branch, with a move.l of 6 bytes for a counter above
+     127).  So one move per iteration is the shortest loop, 8 to 10
+     bytes.  Four moves are 6 bytes more, still shorter than the call,
+     and twice as fast on the 68040.  They are used when they leave no
+     single moves behind the loop, and when one move per iteration would
+     need more iterations than the counter allows: then up to 3 single
+     moves follow the loop, which is still shorter than the call.  */
+  if (for_size && size > 0 && size <= 7)
+    n = size;
+  else if (for_size && (size % 4 == 0 || size - 1 > max_nloops))
+    n = 4;
+
   int nloops = size / n - 1;
 
-  /* nloops is -1 below one unrolled iteration; keep the comparison signed.  */
-  if (nloops > (HOST_WIDE_INT) get_env_uint ("M68K_MOVMEMSI_MAX_NLOOPS",
-					     optimize_insn_for_size_p ()
-					     ? 0 : 63))
+  if (nloops > max_nloops)
     return false;
 
   if (nloops > 0 && !m68k_stack_level_allows_loop_p ())
@@ -1258,12 +1338,8 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
     single += n;
   else if (nloops > 0)
     {
-      rtx counter = gen_reg_rtx(HImode);
-      rtx looplabel = gen_label_rtx();
-
-      emit_move_insn(counter, GEN_INT(nloops));
-      do_pending_stack_adjust ();
-      emit_label(looplabel);
+      rtx looplabel = gen_label_rtx ();
+      rtx counter = m68k_block_loop_begin (nloops, looplabel);
 
       int count = n;
       while (count-- > 0)
@@ -1273,7 +1349,7 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
           add_reg_note(insn, REG_INC, regdst);
         }
 
-      emit_jump_insn(gen_dbne_hi(counter, looplabel));
+      m68k_block_loop_end (counter, looplabel);
     }
 
   while (single-- > 0)
