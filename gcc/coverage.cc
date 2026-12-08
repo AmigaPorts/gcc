@@ -1327,6 +1327,23 @@ coverage_init (const char *filename)
 	profile_data_prefix = getpwd ();
     }
 
+#ifdef TARGET_AMIGAOS
+  /* An object named with an absolute path of the build host,
+     "/home/x/a.o", gave "RAM:prof//home/x/a.gcda" after a directory:
+     on AmigaOS "//" names the parent of RAM:prof, so the data file was
+     written outside the directory that was asked for.  The path goes
+     below the directory as a hierarchy, without its leading separator,
+     as libgcov does with a GCOV_PREFIX.  -fprofile-use on the build host
+     makes the same name, so it finds the files where they were
+     written.  */
+  if (profile_data_prefix)
+    while (IS_DIR_SEPARATOR (*filename))
+      {
+	filename++;
+	len--;
+      }
+#endif
+
   if (profile_data_prefix)
     prefix_len = strlen (profile_data_prefix);
 
