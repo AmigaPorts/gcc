@@ -960,12 +960,21 @@ m68k_optimization_defaults (void)
      and the callee saves its own registers.  Inline larger callees early,
      before the IPA passes, when optimizing for speed.  Otherwise use the
      default limit again, for a function that optimizes for size in a
-     file that optimizes for speed.  */
+     file that optimizes for speed.
+
+     The limit is 40 at -O2.  160 is 2.4 % to 2.8 % faster than the
+     generic 6 in Benchwork at -O2 and 6.5 % larger; 40 keeps half of
+     that speed or more for 1.5 % of size, and on a 68040 with the caches
+     of an A3640 all but 0.2 % of it.  -O3 asks for speed first and
+     keeps 160.  */
   if (!OPTION_SET_P (param_early_inlining_insns))
     {
-      if (optimize >= 2 && !optimize_size)
+      if (optimize >= 3 && !optimize_size)
 	param_early_inlining_insns = 160;
-      else if (param_early_inlining_insns == 160)
+      else if (optimize >= 2 && !optimize_size)
+	param_early_inlining_insns = 40;
+      else if (param_early_inlining_insns == 40
+	       || param_early_inlining_insns == 160)
 	param_early_inlining_insns
 	  = global_options_init.x_param_early_inlining_insns;
     }
