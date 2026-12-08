@@ -857,6 +857,17 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_ira_region, IRA_REGION_MIXED);
 
+  /* A constant block is copied inline when optimizing for size too, with
+     up to 7 moves or a dbra loop (m68k_emit_movmemsi), so strcpy of a
+     constant string can be a block copy.  A string of 30 characters is 8
+     moves, where the call to strcpy with its two arguments is 4
+     instructions and scans the string for its end.  Up to 256 bytes with
+     the terminator: that is what a byte aligned copy does inline on the
+     68000, and a longer one would be a call to memcpy, with three
+     arguments.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       param_strcpy_to_memcpy_max_length, 256);
+
   /* The macro-fusion pairs only matter to the 68060's sched2, which keeps
      them together itself.  pass_dep_fusion would build RTL-SSA twice for
      every function, on any CPU, to move nothing.  */
