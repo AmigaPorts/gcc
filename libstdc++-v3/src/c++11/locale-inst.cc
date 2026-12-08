@@ -37,6 +37,14 @@
 
 #include <locale>
 
+#if _GLIBCXX_USE_COW_FACETS || _GLIBCXX_USE_CXX11_ABI
+
+#if ! _GLIBCXX_USE_COW_FACETS
+// There is no COW version of this file, so instantiate everything.
+# undef _GLIBCXX_USE_CXX11_ABI
+# define _GLIBCXX_USE_CXX11_ABI 0
+#endif
+
 // Instantiation configuration.
 #ifndef C
 # define C char
@@ -163,3 +171,5 @@ _GLIBCXX_END_NAMESPACE_VERSION
 #if defined _GLIBCXX_LONG_DOUBLE_COMPAT && ! _GLIBCXX_USE_CXX11_ABI
 #include "compatibility-ldbl-facets-aliases.h"
 #endif // _GLIBCXX_LONG_DOUBLE_COMPAT
+
+#endif // _GLIBCXX_USE_COW_FACETS || _GLIBCXX_USE_CXX11_ABI

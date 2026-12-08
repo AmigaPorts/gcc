@@ -56,8 +56,13 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 // Number of standard facets (for narrow characters only)
 #define  _GLIBCXX_NUM_FACETS 14
 
+// Whether std::locale also has the facets for the COW std::string.
+#ifndef _GLIBCXX_USE_COW_FACETS
+# define _GLIBCXX_USE_COW_FACETS _GLIBCXX_USE_DUAL_ABI
+#endif
+
 // Number of duplicated facets for cxx11 ABI
-#define  _GLIBCXX_NUM_CXX11_FACETS (_GLIBCXX_USE_DUAL_ABI ? 8 : 0)
+#define  _GLIBCXX_NUM_CXX11_FACETS (_GLIBCXX_USE_COW_FACETS ? 8 : 0)
 
 // codecvt<char16_t> and codecvt<char32_t>
 #ifdef _GLIBCXX_USE_CHAR8_T

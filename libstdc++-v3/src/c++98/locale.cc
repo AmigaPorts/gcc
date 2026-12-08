@@ -369,7 +369,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	const facet*& __fpr = _M_facets[__index];
 	if (__fpr)
 	  {
-#if _GLIBCXX_USE_DUAL_ABI
+#if _GLIBCXX_USE_COW_FACETS
             // If this is a twinned facet replace its twin with a shim.
             for (const id* const* p = _S_twinned_facets; *p != 0; p += 2)
               {
@@ -435,7 +435,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   _M_install_cache(const facet* __cache, size_t __index)
   {
     __gnu_cxx::__scoped_lock sentry(get_locale_cache_mutex());
-#if _GLIBCXX_USE_DUAL_ABI
+#if _GLIBCXX_USE_COW_FACETS
     // If this cache is for one of the facets that is instantiated twice,
     // for old and new std::string ABI, install it in both slots.
     size_t __index2 = -1;
@@ -463,7 +463,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       {
 	__cache->_M_add_reference();
 	_M_caches[__index] = __cache;
-#if _GLIBCXX_USE_DUAL_ABI
+#if _GLIBCXX_USE_COW_FACETS
         if (__index2 != size_t(-1))
           {
             __cache->_M_add_reference();
