@@ -34,7 +34,7 @@
 #include <ext/atomicity.h>
 #include <ext/concurrence.h>
 
-#if _GLIBCXX_USE_DUAL_ABI
+#if _GLIBCXX_USE_COW_FACETS
 // This file is compiled with the new std::string ABI so std::numpunct<char>
 // refers to std::__cxx11::numpunct<char>. These declarations let us refer
 // to the other facets instantiated with the old ABI.
@@ -444,7 +444,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     0
   };
 
-#if _GLIBCXX_USE_DUAL_ABI
+#if _GLIBCXX_USE_COW_FACETS
   // Facets that are instantiated for both the COW and SSO std::string ABIs.
   // The COW ABI version must come first, followed by its SSO twin.
   const locale::id* const locale::_S_twinned_facets[] = {
@@ -582,7 +582,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     _M_init_extra_ldbl128(true);
 #endif
 
-#if _GLIBCXX_USE_DUAL_ABI
+#if _GLIBCXX_USE_COW_FACETS
     facet* extra[] = { __npc, __mpcf, __mpct
 # ifdef  _GLIBCXX_USE_WCHAR_T
         , __npw, __mpwf, __mpwt

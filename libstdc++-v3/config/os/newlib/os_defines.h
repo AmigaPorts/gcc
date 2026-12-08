@@ -60,6 +60,10 @@
 #define _GLIBCXX_GTHREAD_USE_WEAK 0
 #define _GLIBCXX_USE_WEAK_REF 0
 
+// No locale facets for the COW std::string: every program with iostreams
+// would link them.
+#define _GLIBCXX_USE_COW_FACETS 0
+
 #endif
 
 #endif

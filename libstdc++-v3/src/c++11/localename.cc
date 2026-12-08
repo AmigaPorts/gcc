@@ -299,7 +299,7 @@ const int num_facets = (
 
 #endif
 
-#if _GLIBCXX_USE_DUAL_ABI
+#if _GLIBCXX_USE_COW_FACETS
         _M_init_extra(&__cloc, &__clocm, __s, __smon);
 #endif
 
