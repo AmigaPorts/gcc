@@ -965,14 +965,6 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
      struct must not turn a 48 KB memset into thousands of stores
      (c-c++-common/torture/builtin-clear-padding-2.c at -Os).  */
   if (align >= 16) align = 32;
-  /* A comparison has no block expander: what is not compared by pieces
-     is a call to memcmp.  Where a long can be compared at this alignment,
-     from the 68020 on at any address, the block is compared as longs: 4 bytes
-     with a constant are cmp.l #n,(a0), 6 bytes, where the call with its
-     three arguments is 16 and more.  */
-  if (op == COMPARE_BY_PIECES
-      && !targetm.slow_unaligned_access (SImode, align))
-    align = 32;
   /* When optimizing for size, a block above 8 bytes goes to the block
      expanders, m68k_emit_movmemsi and m68k_emit_setmemsi, which emit up
      to 7 straight moves or a dbra loop.  The limit of 8 was chosen when

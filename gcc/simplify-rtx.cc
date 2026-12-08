@@ -8351,18 +8351,6 @@ simplify_immed_subreg (fixed_size_mode outermode, rtx x,
 
 /* Simplify SUBREG:OUTERMODE(OP:INNERMODE, BYTE)
    Return 0 if no simplifications are possible.  */
-/* The alignment in bits of the part of the MEM OP that starts BYTE
-   bytes into it.  */
-
-static unsigned int
-subreg_mem_align (rtx op, poly_uint64 byte)
-{
-  unsigned int align = MEM_ALIGN (op);
-  if (maybe_ne (byte, 0U))
-    align = MIN (align, (unsigned int) known_alignment (byte) * BITS_PER_UNIT);
-  return align;
-}
-
 rtx
 simplify_context::simplify_subreg (machine_mode outermode, rtx op,
 				   machine_mode innermode, poly_uint64 byte)
@@ -8534,15 +8522,7 @@ simplify_context::simplify_subreg (machine_mode outermode, rtx op,
          have instruction to move the whole thing.  */
       && (! MEM_VOLATILE_P (op)
 	  || ! have_insn_for (SET, innermode))
-      /* A part of an unaligned MEM is unaligned too.  That is only a
-	 problem if the target cannot access OUTERMODE there: with
-	 STRICT_ALIGNMENT a target may still say that it can.  The
-	 alignment is that of the part, at BYTE.  */
-      && !(STRICT_ALIGNMENT
-	   && (subreg_mem_align (op, byte)
-	       < GET_MODE_ALIGNMENT (outermode))
-	   && targetm.slow_unaligned_access (outermode,
-					     subreg_mem_align (op, byte)))
+      && !(STRICT_ALIGNMENT && MEM_ALIGN (op) < GET_MODE_ALIGNMENT (outermode))
       && known_le (outersize, innersize))
     return adjust_address_nv (op, outermode, byte);
 
