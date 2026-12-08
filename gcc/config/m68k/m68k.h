@@ -353,6 +353,13 @@ along with GCC; see the file COPYING3.  If not see
    aligned on 32-bit boundaries.  */
 #define BIGGEST_ALIGNMENT (TARGET_ALIGN_INT ? 32 : 16)
 
+/* An array or a structure of bytes on the stack needs no alignment, and
+   at an odd address it is copied, cleared and compared one byte at a
+   time.  Give it the alignment of a word, so that words and longs can be
+   used: that costs at most one byte of the frame.  */
+#define LOCAL_ALIGNMENT(TYPE, ALIGN) \
+  ((AGGREGATE_TYPE_P (TYPE) && (ALIGN) < 16) ? 16 : (ALIGN))
+
 #define STRICT_ALIGNMENT (TARGET_STRICT_ALIGNMENT)
 #define M68K_HONOR_TARGET_STRICT_ALIGNMENT 1
 
