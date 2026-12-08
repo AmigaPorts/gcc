@@ -853,11 +853,35 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_ira_region, IRA_REGION_MIXED);
 
+  /* A constant block is copied inline when optimizing for size too, with
+     up to 7 moves or a dbra loop (m68k_emit_movmemsi), so strcpy of a
+     constant string can be a block copy.  A string of 30 characters is 8
+     moves, where the call to strcpy with its two arguments is 4
+     instructions and scans the string for its end.  Up to 256 bytes with
+     the terminator: that is what a byte aligned copy does inline on the
+     68000, and a longer one would be a call to memcpy, with three
+     arguments.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       param_strcpy_to_memcpy_max_length, 256);
+
   /* The macro-fusion pairs only matter to the 68060's sched2, which keeps
      them together itself.  pass_dep_fusion would build RTL-SSA twice for
      every function, on any CPU, to move nothing.  */
   if (!OPTION_SET_P (flag_dep_fusion))
     flag_dep_fusion = 0;
+
+  /* On the 68040 and 68060 a memory operand costs about as much as a
+     register one, so LRA gains nothing by keeping both words of a spilled
+     DImode value in registers for an insn that reads only one of them;
+     the register pair it holds turns the reloads in between into copies.
+     On the 68000, 68020 and 68030 a memory operand costs much more and it
+     does pay, so -m68020-40 and -m68020-60, whose code runs there too,
+     keep it.  LRA inherits only in functions optimized for speed, so like
+     the DImode class change in m68k_ira_change_pseudo_allocno_class this
+     applies only there.  */
+  if (m68k_tune == u68040 || m68k_tune == u68060)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 param_lra_inherit_word_subregs, 0);
 
   m68k_optimization_defaults ();
 
@@ -6790,6 +6814,23 @@ m68k_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
 {
   if (GET_MODE_SIZE (PSEUDO_REGNO_MODE (regno)) == 1
       && (allocno_class == GENERAL_REGS || allocno_class == ADDR_REGS))
+    return DATA_REGS;
+  /* No arithmetic instruction takes the halves of a DImode value from
+     address registers, so a DImode pseudo there that is best in data
+     registers is copied to them for every use.  On the 68040 and 68060,
+     which read a memory operand from the cache about as fast as a
+     register, the stack is the cheaper place for it when no data
+     registers are left.  Not so on the 68020 and 68030, where -m68020-40
+     and -m68020-60 code runs too.  A DImode pseudo that is only copied
+     is as good in address registers as in data registers and keeps them,
+     which saves the memory accesses a stack slot would add to every copy
+     (a loop of 64-bit copies and additions was 10-15% slower on the 68040
+     and 68060 without them).  */
+  if (PSEUDO_REGNO_MODE (regno) == DImode
+      && allocno_class == GENERAL_REGS
+      && best_class == DATA_REGS
+      && (m68k_tune == u68040 || m68k_tune == u68060)
+      && optimize_function_for_speed_p (cfun))
     return DATA_REGS;
   /* A long double that is best in an FPU register can also take three
      data registers, which makes its class ALL_REGS.  There the allocator
