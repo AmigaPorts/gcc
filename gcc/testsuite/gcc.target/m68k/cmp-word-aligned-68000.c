@@ -38,4 +38,8 @@ unknown (const char *p)
 
 /* { dg-final { scan-assembler-times "cmp\\.l #1179603533" 2 } } */
 /* { dg-final { scan-assembler-not "cmp\\.l #1229734477" } } */
+/* The comparison through the pointer is four bytes, and nothing reads a
+   word or a long through it.  */
+/* { dg-final { scan-assembler-times "cmp\\.b" 4 } } */
+/* { dg-final { scan-assembler-not {\.[wl] [0-9]*\(a[0-7]\)} } } */
 /* { dg-final { scan-assembler-not "FORM" } } */
