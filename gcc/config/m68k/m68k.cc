@@ -870,6 +870,19 @@ m68k_option_override (void)
   if (!OPTION_SET_P (flag_dep_fusion))
     flag_dep_fusion = 0;
 
+  /* On the 68040 and 68060 a memory operand costs about as much as a
+     register one, so LRA gains nothing by keeping both words of a spilled
+     DImode value in registers for an insn that reads only one of them;
+     the register pair it holds turns the reloads in between into copies.
+     On the 68000, 68020 and 68030 a memory operand costs much more and it
+     does pay, so -m68020-40 and -m68020-60, whose code runs there too,
+     keep it.  LRA inherits only in functions optimized for speed, so like
+     the DImode class change in m68k_ira_change_pseudo_allocno_class this
+     applies only there.  */
+  if (m68k_tune == u68040 || m68k_tune == u68060)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 param_lra_inherit_word_subregs, 0);
+
   m68k_optimization_defaults ();
 
   SUBTARGET_OVERRIDE_OPTIONS;
@@ -6807,6 +6820,23 @@ m68k_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
   if (GET_MODE_SIZE (PSEUDO_REGNO_MODE (regno)) == 1
       && (allocno_class == GENERAL_REGS || allocno_class == ADDR_REGS))
     return DATA_REGS;
+  /* No arithmetic instruction takes the halves of a DImode value from
+     address registers, so a DImode pseudo there that is best in data
+     registers is copied to them for every use.  On the 68040 and 68060,
+     which read a memory operand from the cache about as fast as a
+     register, the stack is the cheaper place for it when no data
+     registers are left.  Not so on the 68020 and 68030, where -m68020-40
+     and -m68020-60 code runs too.  A DImode pseudo that is only copied
+     is as good in address registers as in data registers and keeps them,
+     which saves the memory accesses a stack slot would add to every copy
+     (a loop of 64-bit copies and additions was 10-15% slower on the 68040
+     and 68060 without them).  */
+  if (PSEUDO_REGNO_MODE (regno) == DImode
+      && allocno_class == GENERAL_REGS
+      && best_class == DATA_REGS
+      && (m68k_tune == u68040 || m68k_tune == u68060)
+      && optimize_function_for_speed_p (cfun))
+    return DATA_REGS;
   /* A long double that is best in an FPU register can also take three
      data registers, which makes its class ALL_REGS.  There the allocator
      charges all FPU registers but every third more, and gives it fp2,
@@ -6814,6 +6844,28 @@ m68k_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
   if (PSEUDO_REGNO_MODE (regno) == XFmode
       && allocno_class == ALL_REGS && best_class == FP_REGS)
     return FP_REGS;
+  /* A temporary that is best in a data register gets the class of the
+     data registers alone.  In GENERAL_REGS it counts as trivially
+     colorable among fourteen registers and is colored last, when values
+     with longer lives have the data registers: it then takes an address
+     register and is copied to a data register for every shift or logical
+     operation.  Where many such temporaries are live at once, as with
+     DImode arithmetic, that is most of them.  A register that is set more
+     than once, a counter or an accumulator, keeps GENERAL_REGS: an
+     address register is a good place for it when the data registers are
+     full.
+
+     Only from the 68020 on.  A move between an address register and a
+     data register is cheap on every CPU, so this is a result of the
+     measurement and not of the instruction set: on the 68000 the change
+     was slower in the sum, and gcc.target/m68k/lra-split-cold-reload.c
+     got a stack slot where it had a register.  */
+  if (TARGET_68020
+      && PSEUDO_REGNO_MODE (regno) == SImode
+      && allocno_class == GENERAL_REGS && best_class == DATA_REGS
+      && df && regno < (int) DF_REG_SIZE (df)
+      && DF_REG_DEF_COUNT (regno) == 1)
+    return DATA_REGS;
   return allocno_class;
 }
 
