@@ -465,6 +465,10 @@ The maximum number of instructions in an outer loop that is being considered for
 Common Joined UInteger Var(param_lra_inheritance_ebb_probability_cutoff) Init(40) IntegerRange(0, 100) Param Optimization
 Minimal fall-through edge probability as a percentage, used to add BB to inheritance EBB in LRA.
 
+-param=lra-inherit-word-subregs=
+Common Joined UInteger Var(param_lra_inherit_word_subregs) Init(1) IntegerRange(0, 1) Param
+Whether LRA inherits a multi-word pseudo into registers for an insn that accesses only part of it.
+
 -param=lra-max-considered-reload-pseudos=
 Common Joined UInteger Var(param_lra_max_considered_reload_pseudos) Init(500) Param Optimization
 The max number of reload pseudos which are considered during spilling a non-reload pseudo.
@@ -1124,6 +1128,10 @@ Maximum size of a single store merging region in bytes.
 -param=store-forwarding-max-distance=
 Common Joined UInteger Var(param_store_forwarding_max_distance) Init(10) IntegerRange(0, 1000) Param Optimization
 Maximum number of instruction distance that a small store forwarded to a larger load may stall. Value '0' disables the cost checks for the avoid-store-forwarding pass.
+
+-param=strcpy-to-memcpy-max-length=
+Common Joined UInteger Var(param_strcpy_to_memcpy_max_length) Init(0) Param
+When optimizing for size, the length of a constant string below which strcpy becomes memcpy.
 
 -param=switch-conversion-max-branch-ratio=
 Common Joined UInteger Var(param_switch_conversion_branch_ratio) Init(8) IntegerRange(1, 65536) Param Optimization
