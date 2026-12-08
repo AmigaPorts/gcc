@@ -2096,9 +2096,12 @@ gimple_fold_builtin_strcpy (gimple_stmt_iterator *gsi,
 
   /* A call to memcpy is longer than a call to strcpy.  But a target
      that copies a block of constant size inline can say up to which
-     length that is worth it for a constant string; see below.  */
+     length that is worth it for a constant string; see below.  That is
+     for speed at little cost in size, so not at -Oz: the inline copy
+     can be larger than the call.  */
   if (optimize_function_for_size_p (cfun)
-      && !param_strcpy_to_memcpy_max_length)
+      && (!param_strcpy_to_memcpy_max_length
+	  || optimize_size > 1))
     return false;
 
   fn = builtin_decl_implicit (BUILT_IN_MEMCPY);
