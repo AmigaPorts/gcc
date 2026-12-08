@@ -1275,6 +1275,21 @@ coverage_init_file (void)
     }
 }
 
+#if HAVE_DOS_BASED_FILE_SYSTEM && defined (TARGET_AMIGAOS)
+/* A copy of NAME, a path of a Windows build host, with '/' for every
+   '\\': the data file name made from it is used on AmigaOS.  */
+
+static char *
+amigaos_host_path (const char *name)
+{
+  char *copy = xstrdup (name);
+  for (char *p = copy; *p; p++)
+    if (*p == '\\')
+      *p = '/';
+  return copy;
+}
+#endif
+
 /* Perform file-level initialization. Read in data file, generate name
    of notes file.  */
 
@@ -1286,13 +1301,27 @@ coverage_init (const char *filename)
     return;
   const char *original_filename = filename;
   int original_len = strlen (original_filename);
-#if HAVE_DOS_BASED_FILE_SYSTEM
+#if HAVE_DOS_BASED_FILE_SYSTEM && !defined (TARGET_AMIGAOS)
   const char *separator = "\\";
 #else
+  /* Also on a Windows host for AmigaOS: the name of the data file is
+     used on the target, where '\\' is not a separator.  Windows takes
+     '/' as well, for -fprofile-use.  */
   const char *separator = "/";
 #endif
   int len = strlen (filename);
   int prefix_len = 0;
+#if HAVE_DOS_BASED_FILE_SYSTEM && defined (TARGET_AMIGAOS)
+  const char *prefix_path = profile_prefix_path;
+  if (profile_data_prefix)
+    {
+      filename = amigaos_host_path (filename);
+      if (prefix_path)
+	prefix_path = amigaos_host_path (prefix_path);
+    }
+#else
+  const char *prefix_path = profile_prefix_path;
+#endif
 
   /* Since coverage_init is invoked very early, before the pass
      manager, we need to set up the dumping explicitly. This is
@@ -1308,17 +1337,20 @@ coverage_init (const char *filename)
       if (profile_data_prefix)
 	{
 	  filename = concat (getpwd (), separator, filename, NULL);
-	  if (profile_prefix_path)
+#if HAVE_DOS_BASED_FILE_SYSTEM && defined (TARGET_AMIGAOS)
+	  filename = amigaos_host_path (filename);
+#endif
+	  if (prefix_path)
 	    {
-	      if (startswith (filename, profile_prefix_path))
+	      if (startswith (filename, prefix_path))
 		{
-		  filename += strlen (profile_prefix_path);
+		  filename += strlen (prefix_path);
 		  while (*filename == *separator)
 		    filename++;
 		}
 	      else
 		warning (0, "filename %qs does not start with profile "
-			 "prefix %qs", filename, profile_prefix_path);
+			 "prefix %qs", filename, prefix_path);
 	    }
 	  filename = mangle_path (filename);
 	  len = strlen (filename);
@@ -1337,11 +1369,21 @@ coverage_init (const char *filename)
      makes the same name, so it finds the files where they were
      written.  */
   if (profile_data_prefix)
-    while (IS_DIR_SEPARATOR (*filename))
-      {
+    {
+#if HAVE_DOS_BASED_FILE_SYSTEM
+      /* "C:/Users/x/a" from a Windows host: the drive is a directory,
+	 "C/Users/x/a".  A ':' ends the name of a device on AmigaOS.  */
+      if (HAS_DRIVE_SPEC (filename))
+	{
+	  char *name = xstrdup (filename);
+	  memmove (name + 1, name + 2, strlen (name + 2) + 1);
+	  filename = name;
+	}
+#endif
+      while (IS_DIR_SEPARATOR (*filename))
 	filename++;
-	len--;
-      }
+      len = strlen (filename);
+    }
 #endif
 
   if (profile_data_prefix)
