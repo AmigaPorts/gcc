@@ -458,7 +458,10 @@ init_cost_speed_68040 (int t[IDX_COUNT])
     set_cost (t, IDX_LSL_SHIFT,                   13);
     set_cost (t, IDX_LSL_SHIFT_STEP,               2);
     set_cost (t, IDX_MEM_LONG_EXTRA,               6);
-    set_cost (t, IDX_MEM_PREDEC_EXTRA,            15);
+    /* -(An) takes no longer than (An) on the 68040.  Above the 7 of
+       IDX_PLUS_REG_CONSTQ, auto-inc-dec kept subq and (An) for every
+       load through a pointer that steps backwards.  */
+    set_cost (t, IDX_MEM_PREDEC_EXTRA,             4);
     set_cost (t, IDX_CLR_LONG_PENALTY,            23);
     set_cost (t, IDX_CLR_WORD_PENALTY,             4);
     set_cost (t, IDX_PLUS_LEA_OFFSET,              8);
@@ -512,7 +515,7 @@ init_cost_size_68040 (int t[IDX_COUNT])
     set_cost (t, IDX_LSL_SHIFT,                    0);  /* zeroed for -Os */
     set_cost (t, IDX_LSL_SHIFT_STEP,               0);  /* zeroed for -Os */
     set_cost (t, IDX_MEM_LONG_EXTRA,               6);
-    set_cost (t, IDX_MEM_PREDEC_EXTRA,            15);
+    set_cost (t, IDX_MEM_PREDEC_EXTRA,             4);
     set_cost (t, IDX_CLR_LONG_PENALTY,            23);
     set_cost (t, IDX_CLR_WORD_PENALTY,             4);
     set_cost (t, IDX_PLUS_LEA_OFFSET,              8);

@@ -3,3 +3,7 @@ LIB2ADD += $(srcdir)/config/m68k/gmon.c
 # On Amiga, specifying -fnon-call-exceptions will needlessly pull in
 # the unwinder in simple programs which use 64-bit division.
 LIB2_DIVMOD_EXCEPTION_FLAGS := -fno-exceptions
+
+# Every program with C++ exceptions links the unwinder: 10 KB less.
+CFLAGS-unwind-dw2.c += -Os
+CFLAGS-unwind-dw2-fde.c += -Os
