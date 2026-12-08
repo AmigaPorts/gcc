@@ -55,6 +55,16 @@
 #define DPRINTF(x)
 #endif
 
+#ifdef __libnix__
+/* The stack of the compilers on AmigaOS, as in driver-amigaos.cc.  They
+   recurse deeply.  */
+extern "C" {
+unsigned long __stack = 8 * 1024 * 1024;
+void __stkinit (void);
+void (*__stkinit_ref) (void) = __stkinit;
+}
+#endif
+
 /* TARGET_COMP_TYPE_ATTRIBUTES.  2 (nearly compatible, which the C front end
    reports as -Wcallconv-mismatch) when two function types pass an argument
    in different places, else 1.  Never 0, which would make the conversion

@@ -1,4 +1,5 @@
-/* Driver-side checks for the AmigaOS C runtime options.
+/* Driver-side checks for the AmigaOS C runtime options, and the driver's
+   stack on AmigaOS.
    Copyright (C) 2026 Free Software Foundation, Inc.
 
 This file is part of GCC.
@@ -24,6 +25,17 @@ along with GCC; see the file COPYING3.  If not see
 #include "coretypes.h"
 #include "tm.h"
 #include "diagnostic-core.h"
+
+#ifdef __libnix__
+/* On AmigaOS, libnix replaces the shell's stack, 4 KB by default, with one of
+   this size.  as, collect2 and ld get as much: posix_spawn() gives a program
+   at least the stack of its parent.  */
+extern "C" {
+unsigned long __stack = 1024 * 1024;
+void __stkinit (void);
+void (*__stkinit_ref) (void) = __stkinit;
+}
+#endif
 
 /* Spec function "amigaos-crt-check", called once with the spelling of every
    runtime selector on the command line: "-mcrt=<name>" for each -mcrt= and
