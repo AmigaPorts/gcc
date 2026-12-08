@@ -120,8 +120,11 @@ init_cost_speed_68000 (int t[IDX_COUNT])
 
     set_cost (t, IDX_REG_SRC,                      0);
     set_cost (t, IDX_REG_DST,                     37);
-    set_cost (t, IDX_MEM_REG,                      6);
-    set_cost (t, IDX_MEM_PLUS_REG_DISP,            1);
+    /* (d16,An) above (An), else fwprop folds pointer adds into
+       displacements and auto_inc_dec loses (An)+.  From 3 on, LIM no
+       longer counts (d16,An) as a cheap address.  */
+    set_cost (t, IDX_MEM_REG,                      1);
+    set_cost (t, IDX_MEM_PLUS_REG_DISP,            2);
     set_cost (t, IDX_MEM_PLUS_REG_REG,            16);
     set_cost (t, IDX_MEM_OTHER,                    0);
     set_cost (t, IDX_CONST_INT_Q,                  0);
@@ -174,8 +177,8 @@ init_cost_size_68000 (int t[IDX_COUNT])
 
     set_cost (t, IDX_REG_SRC,                      0);
     set_cost (t, IDX_REG_DST,                     37);
-    set_cost (t, IDX_MEM_REG,                      6);
-    set_cost (t, IDX_MEM_PLUS_REG_DISP,            1);
+    set_cost (t, IDX_MEM_REG,                      1);
+    set_cost (t, IDX_MEM_PLUS_REG_DISP,            2);
     set_cost (t, IDX_MEM_PLUS_REG_REG,            16);
     set_cost (t, IDX_MEM_OTHER,                    0);
     set_cost (t, IDX_CONST_INT_Q,                  0);
@@ -225,8 +228,8 @@ init_cost_speed_68020 (int t[IDX_COUNT])
 
     set_cost (t, IDX_REG_SRC,                      6);
     set_cost (t, IDX_REG_DST,                      6);
-    set_cost (t, IDX_MEM_REG,                     22);
-    set_cost (t, IDX_MEM_PLUS_REG_DISP,            7);
+    set_cost (t, IDX_MEM_REG,                      7);
+    set_cost (t, IDX_MEM_PLUS_REG_DISP,            8);
     set_cost (t, IDX_MEM_PLUS_REG_REG,            40);
     set_cost (t, IDX_MEM_OTHER,                    8);
     set_cost (t, IDX_CONST_INT_Q,                  5);
@@ -279,8 +282,8 @@ init_cost_size_68020 (int t[IDX_COUNT])
 
     set_cost (t, IDX_REG_SRC,                      6);
     set_cost (t, IDX_REG_DST,                      6);
-    set_cost (t, IDX_MEM_REG,                     22);
-    set_cost (t, IDX_MEM_PLUS_REG_DISP,            7);
+    set_cost (t, IDX_MEM_REG,                      7);
+    set_cost (t, IDX_MEM_PLUS_REG_DISP,            8);
     set_cost (t, IDX_MEM_PLUS_REG_REG,            40);
     set_cost (t, IDX_MEM_OTHER,                    8);
     set_cost (t, IDX_CONST_INT_Q,                  5);
@@ -435,8 +438,8 @@ init_cost_speed_68040 (int t[IDX_COUNT])
 
     set_cost (t, IDX_REG_SRC,                      2);
     set_cost (t, IDX_REG_DST,                      1);
-    set_cost (t, IDX_MEM_REG,                      9);
-    set_cost (t, IDX_MEM_PLUS_REG_DISP,            1);
+    set_cost (t, IDX_MEM_REG,                      1);
+    set_cost (t, IDX_MEM_PLUS_REG_DISP,            2);
     set_cost (t, IDX_MEM_PLUS_REG_REG,            21);
     set_cost (t, IDX_MEM_OTHER,                   22);
     set_cost (t, IDX_CONST_INT_Q,                  0);
@@ -492,8 +495,8 @@ init_cost_size_68040 (int t[IDX_COUNT])
 
     set_cost (t, IDX_REG_SRC,                      2);
     set_cost (t, IDX_REG_DST,                      1);
-    set_cost (t, IDX_MEM_REG,                      9);
-    set_cost (t, IDX_MEM_PLUS_REG_DISP,            1);
+    set_cost (t, IDX_MEM_REG,                      1);
+    set_cost (t, IDX_MEM_PLUS_REG_DISP,            2);
     set_cost (t, IDX_MEM_PLUS_REG_REG,            21);
     set_cost (t, IDX_MEM_OTHER,                   22);
     set_cost (t, IDX_CONST_INT_Q,                  0);
@@ -1402,7 +1405,7 @@ m68k_costs_engine (rtx x, machine_mode mode, int outer_code,
                 {
                   HOST_WIDE_INT off = INTVAL (a1);
                   idx = (off >= -32768 && off <= 32767)
-                          ? IDX_MEM_PLUS_REG_DISP     /* (d16,An) - same cost as (An) */
+                          ? IDX_MEM_PLUS_REG_DISP     /* (d16,An) */
                           : IDX_MEM_PLUS_REG_REG;     /* out-of-range: needs extra add */
                 }
               /* A register and a symbol: a 32-bit base displacement in

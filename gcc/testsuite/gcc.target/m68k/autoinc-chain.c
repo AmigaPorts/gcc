@@ -1,7 +1,9 @@
-/* On the 68000, (An)+ is cheaper than d16(An).  Accesses at consecutive
-   offsets from one pointer, followed by one increment of the pointer,
-   must become a chain of post-increment accesses.  In copy3_tail, the
-   loop also keeps copies of the old pointers for the code after it.  */
+/* On the 68000, (An)+ is cheaper than d16(An), and the cost tables price
+   it so (IDX_MEM_REG below IDX_MEM_PLUS_REG_DISP).  Accesses at
+   consecutive offsets from one pointer, followed by one increment of the
+   pointer, must become a chain of post-increment accesses.  In
+   copy3_tail, the loop also keeps copies of the old pointers for the code
+   after it.  */
 /* { dg-do compile } */
 /* { dg-options "-O2 -m68000" } */
 
