@@ -1,6 +1,7 @@
 /* { dg-do compile } */
 /* { dg-options "-O -ffinite-math-only -fdump-tree-optimized" } */
 /* { dg-require-effective-target c99_runtime } */
+/* { dg-skip-if "no calls to cexp" { m68k-*-amigaos* } } */
 
 double test1 (double x)
 {

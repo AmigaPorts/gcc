@@ -259,4 +259,6 @@ while (0)
 #define TARGET_EXPAND_DIVMOD_LIBFUNC amigaos_expand_divmod_libfunc
 #undef TARGET_SET_CURRENT_FUNCTION
 #define TARGET_SET_CURRENT_FUNCTION amigaos_set_current_function
+#undef TARGET_LIBC_HAS_FUNCTION
+#define TARGET_LIBC_HAS_FUNCTION amigaos_libc_has_function
 

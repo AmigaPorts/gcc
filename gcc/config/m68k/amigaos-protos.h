@@ -66,6 +66,9 @@ amigaos_expand_divmod_libfunc (rtx, machine_mode, rtx, rtx, rtx *, rtx *);
 extern void
 amigaos_set_current_function (tree);
 
+extern bool
+amigaos_libc_has_function (enum function_class, tree);
+
 extern void
 amigaos_output_labelref (FILE *file, const char *name);
 

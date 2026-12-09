@@ -2,6 +2,7 @@
 /* { dg-options "-fdump-tree-gimple" } */
 /* { dg-require-effective-target c99_runtime } */
 /* { dg-require-effective-target libc_has_complex_functions } */
+/* { dg-skip-if "no calls to cexp" { m68k-*-amigaos* } } */
 
 double test (double x)
 {
