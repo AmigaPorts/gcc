@@ -274,6 +274,14 @@ static rtx_insn *subst_insn;
 
 static int subst_low_luid;
 
+/* The number of `subst' calls that combine_simplify_rtx has made on the
+   arms of a condition and that have not returned yet.  An arm can
+   simplify back to the expression it was taken from, which then splits
+   into the same arms again; combine_simplify_rtx splits no deeper than
+   eight to bound that recursion.  */
+
+static int subst_arm_depth;
+
 /* This contains any hard registers that are used in newpat; reg_dead_at_p
    must consider all these registers to be always live.  */
 
@@ -5807,19 +5815,21 @@ combine_simplify_rtx (rtx x, machine_mode op0_mode, bool in_dest, bool in_cond)
      things.  Check for cases where both arms are testing the same
      condition.
 
-     Don't do anything if all operands are very simple.  */
+     Don't do anything if all operands are very simple, or if the arms
+     of conditions already nest eight deep (see subst_arm_depth).  */
 
-  if ((BINARY_P (x)
-       && ((!OBJECT_P (XEXP (x, 0))
-	    && ! (GET_CODE (XEXP (x, 0)) == SUBREG
-		  && OBJECT_P (SUBREG_REG (XEXP (x, 0)))))
-	   || (!OBJECT_P (XEXP (x, 1))
-	       && ! (GET_CODE (XEXP (x, 1)) == SUBREG
-		     && OBJECT_P (SUBREG_REG (XEXP (x, 1)))))))
-      || (UNARY_P (x)
-	  && (!OBJECT_P (XEXP (x, 0))
-	       && ! (GET_CODE (XEXP (x, 0)) == SUBREG
-		     && OBJECT_P (SUBREG_REG (XEXP (x, 0)))))))
+  if (subst_arm_depth < 8
+      && ((BINARY_P (x)
+	   && ((!OBJECT_P (XEXP (x, 0))
+		&& ! (GET_CODE (XEXP (x, 0)) == SUBREG
+		      && OBJECT_P (SUBREG_REG (XEXP (x, 0)))))
+	       || (!OBJECT_P (XEXP (x, 1))
+		   && ! (GET_CODE (XEXP (x, 1)) == SUBREG
+			 && OBJECT_P (SUBREG_REG (XEXP (x, 1)))))))
+	  || (UNARY_P (x)
+	      && (!OBJECT_P (XEXP (x, 0))
+		   && ! (GET_CODE (XEXP (x, 0)) == SUBREG
+			 && OBJECT_P (SUBREG_REG (XEXP (x, 0))))))))
     {
       rtx cond, true_rtx, false_rtx;
 
@@ -5844,10 +5854,12 @@ combine_simplify_rtx (rtx x, machine_mode op0_mode, bool in_dest, bool in_cond)
 	     false arms to store-flag values.  Be careful to use copy_rtx
 	     here since true_rtx or false_rtx might share RTL with x as a
 	     result of the if_then_else_cond call above.  */
+	  subst_arm_depth++;
 	  true_rtx = subst (copy_rtx (true_rtx), pc_rtx, pc_rtx,
 			    false, false, false);
 	  false_rtx = subst (copy_rtx (false_rtx), pc_rtx, pc_rtx,
 			     false, false, false);
+	  subst_arm_depth--;
 
 	  /* If true_rtx and false_rtx are not general_operands, an if_then_else
 	     is unlikely to be simpler.  */
