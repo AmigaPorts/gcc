@@ -302,7 +302,14 @@ update_path (const char *path, const char *key)
 		  --dest;
 		  while (dest != result && IS_DIR_SEPARATOR (*dest))
 		    --dest;
-		  while (dest != result && !IS_DIR_SEPARATOR (dest[-1]))
+		  while (dest != result && !IS_DIR_SEPARATOR (dest[-1])
+#ifdef __amiga__
+			 /* An AmigaDOS volume or assign name such as GCC:
+			    is not a directory to strip: "GCC:bin/../lib"
+			    is "GCC:lib", not "lib".  */
+			 && dest[-1] != ':'
+#endif
+			 )
 		    --dest;
 		}
 	      while (dest != result && *dest == '.');
