@@ -39,6 +39,7 @@
 #include "toplev.h"
 #include "tm_p.h"
 #include "target.h"
+#include "targhooks.h"
 #include "diagnostic-core.h"
 #include "langhooks.h"
 #include "function.h"
@@ -248,6 +249,26 @@ amigaos_set_current_function (tree)
 		    rounded ? "__floatdidf_rounded" : "__floatdidf");
   set_conv_libfunc (ufloat_optab, DFmode, DImode,
 		    rounded ? "__floatundidf_rounded" : "__floatundidf");
+}
+
+/* TARGET_LIBC_HAS_FUNCTION.  The sin and cos of the same argument become
+   one call to sincos, as in glibc, which every runtime but ixemul has: its
+   sincos is the one of mathieeedoubtrans.library, with other arguments.
+   newlib has no sincosl.  Not cexp, which also computes an exponential:
+   ixemul has none, and neither libnix nor clib2 has cexpl.  */
+
+bool
+amigaos_libc_has_function (enum function_class fn_class, tree type)
+{
+  const char *crt = amigaos_crt ? amigaos_crt : "newlib";
+
+  if (fn_class == function_sincos)
+    return (strcmp (crt, "ixemul") != 0
+	    && !(strcmp (crt, "newlib") == 0
+		 && type
+		 && TYPE_MODE (type) == TYPE_MODE (long_double_type_node)));
+  return (fn_class != function_c99_math_complex
+	  && default_libc_has_function (fn_class, type));
 }
 
 /* ASM_OUTPUT_LABELREF.  A name mangled by -mmangle-regparm already has
