@@ -1183,6 +1183,36 @@ m68k_emit_setmemsi(rtx blkdest, rtx val, rtx length, rtx alignment)
   return true;
 }
 
+/* Output the insn m68k_block_copy_loop: the counter, then OPERANDS[5]
+   moves of OPERANDS[6] bytes each from (OPERANDS[3])+ to (OPERANDS[2])+
+   in a dbra loop that copies OPERANDS[4] bytes.  */
+const char *
+m68k_output_block_copy_loop (rtx *operands)
+{
+  int moves = INTVAL (operands[5]);
+  machine_mode mode = INTVAL (operands[6]) == 1 ? QImode : SImode;
+  rtx label = gen_label_rtx ();
+  rtx xops[5];
+
+  /* The operands as RTL, so that the output has the syntax of the
+     assembler.  */
+  xops[0] = gen_rtx_MEM (mode, gen_rtx_POST_INC (SImode, operands[2]));
+  xops[1] = gen_rtx_MEM (mode, gen_rtx_POST_INC (SImode, operands[3]));
+  xops[2] = operands[7];
+  xops[3] = GEN_INT (INTVAL (operands[4])
+		     / (moves * GET_MODE_SIZE (mode)) - 1);
+  xops[4] = label;
+  output_asm_insn (IN_RANGE (INTVAL (xops[3]), 0, 127)
+		   ? "moveq %3,%2" : "move%.w %3,%2", xops);
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (label));
+  while (moves-- > 0)
+    output_asm_insn (mode == QImode ? "move%.b %1,%0" : "move%.l %1,%0",
+		     xops);
+  output_asm_insn ("dbra %2,%l4", xops);
+  return "";
+}
+
 /* MAY_OVERLAP is set by movmemsi (memmove): the blocks may overlap, so
    the copy direction must be provable from the operands, otherwise the
    libcall is the only safe choice.  cpymemsi passes false.  */
@@ -1323,13 +1353,19 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
      move follows it.  With one move per iteration dbra ran for every
      long.  A block that is copied byte by byte keeps four moves from
      65 bytes on, as before.  */
+  /* -Oz asks for the smallest code: there the loop keeps one move, which
+     leaves no single move behind it for any size, and takes four only
+     when one move would need more iterations than the counter allows.  */
+  const bool smallest = for_size && optimize_size > 1;
+
   if (for_size && size > 0 && size <= 7)
     n = size;
   else if (for_size
-	   && (size % 4 == 0
-	       || (bytewise ? size - 1 : size / 2 - 1) > max_nloops))
+	   && ((!smallest && size % 4 == 0)
+	       || (smallest || bytewise ? size - 1 : size / 2 - 1)
+		  > max_nloops))
     n = 4;
-  else if (for_size)
+  else if (for_size && !smallest)
     n = 2;
 
   int nloops = size / n - 1;
@@ -1337,13 +1373,24 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
   if (nloops > max_nloops)
     return false;
 
-  if (nloops > 0 && !m68k_stack_level_allows_loop_p ())
+  /* While the arguments of a call are pushed, a loop in the RTL is not
+     possible, but the same loop as one insn is.  A struct that is passed
+     by value is copied to the stack this way.  */
+  const bool one_insn = nloops > 0 && !m68k_stack_level_allows_loop_p ();
+  if (one_insn && (backward || TARGET_COLDFIRE))
     return false;
 
   int single = size % n;
 
   if (nloops == 0)
     single += n;
+  else if (one_insn)
+    {
+      int unit = bytewise ? 1 : 4;
+      emit_insn (gen_m68k_block_copy_loop (regdst, regsrc, regdst, regsrc,
+					   GEN_INT ((nloops + 1) * n * unit),
+					   GEN_INT (n), GEN_INT (unit)));
+    }
   else if (nloops > 0)
     {
       rtx looplabel = gen_label_rtx ();

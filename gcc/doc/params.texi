@@ -1840,7 +1840,8 @@ string shorter than this becomes a call to @code{memcpy}, which the
 target then expands inline.  The default is 0: such a call stays a call
 to @code{strcpy}, because a call to @code{memcpy} is longer.  A target
 that copies a block of constant size inline in less code than the call
-sets its own default.
+sets its own default.  At @option{-Oz} the call always stays a call to
+@code{strcpy}.
 
 @paindex hash-table-verification-limit
 @item hash-table-verification-limit

@@ -712,8 +712,13 @@ export C_LIB_NAMESPACE
 #endif
 }
 
-#if _GLIBCXX_USE_WCHAR_T
 // 23.5.4 <cwchar>
+export C_LIB_NAMESPACE
+{
+  using std::mbstate_t;
+}
+
+#if _GLIBCXX_USE_WCHAR_T
 export C_LIB_NAMESPACE
 {
   using std::btowc;
@@ -730,7 +735,6 @@ export C_LIB_NAMESPACE
   using std::mbrtowc;
   using std::mbsinit;
   using std::mbsrtowcs;
-  using std::mbstate_t;
   using std::putwc;
   using std::putwchar;
   using std::size_t;
