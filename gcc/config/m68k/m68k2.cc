@@ -1323,13 +1323,19 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
      move follows it.  With one move per iteration dbra ran for every
      long.  A block that is copied byte by byte keeps four moves from
      65 bytes on, as before.  */
+  /* -Oz asks for the smallest code: there the loop keeps one move, which
+     leaves no single move behind it for any size, and takes four only
+     when one move would need more iterations than the counter allows.  */
+  const bool smallest = for_size && optimize_size > 1;
+
   if (for_size && size > 0 && size <= 7)
     n = size;
   else if (for_size
-	   && (size % 4 == 0
-	       || (bytewise ? size - 1 : size / 2 - 1) > max_nloops))
+	   && ((!smallest && size % 4 == 0)
+	       || (smallest || bytewise ? size - 1 : size / 2 - 1)
+		  > max_nloops))
     n = 4;
-  else if (for_size)
+  else if (for_size && !smallest)
     n = 2;
 
   int nloops = size / n - 1;
