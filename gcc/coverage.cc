@@ -1311,16 +1311,14 @@ coverage_init (const char *filename)
 #endif
   int len = strlen (filename);
   int prefix_len = 0;
-#if HAVE_DOS_BASED_FILE_SYSTEM && defined (TARGET_AMIGAOS)
   const char *prefix_path = profile_prefix_path;
+#if HAVE_DOS_BASED_FILE_SYSTEM && defined (TARGET_AMIGAOS)
   if (profile_data_prefix)
     {
       filename = amigaos_host_path (filename);
       if (prefix_path)
 	prefix_path = amigaos_host_path (prefix_path);
     }
-#else
-  const char *prefix_path = profile_prefix_path;
 #endif
 
   /* Since coverage_init is invoked very early, before the pass
