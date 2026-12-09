@@ -538,6 +538,10 @@ Choose static heuristics for locality layout. Option cpp_template groups by C++ 
 Common Joined UInteger Var(param_max_average_unrolled_insns) Init(80) Param Optimization
 The maximum number of instructions to consider to unroll in a loop on average.
 
+-param=max-combine-arm-depth=
+Common Joined UInteger Var(param_max_combine_arm_depth) Init(8) Param Optimization
+The maximum depth to which combine simplifies the arms of a condition within the arms of another.
+
 -param=max-combine-insns=
 Common Joined UInteger Var(param_max_combine_insns) Init(4) IntegerRange(2, 4) Param Optimization
 The maximum number of insns combine tries to combine.
