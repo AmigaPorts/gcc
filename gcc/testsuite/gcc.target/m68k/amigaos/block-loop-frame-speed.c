@@ -2,7 +2,8 @@
 /* { dg-options "-O2 -m68000 -fomit-frame-pointer" } */
 /* As block-loop-frame-size.c, for memcpy and memset loops.  Arguments that
    are being pushed can't be popped before the loop, so a large structure
-   passed by value has to be copied by memcpy instead.  */
+   passed by value is copied by m68k_block_copy_loop, the loop as one
+   insn, and not by a call to memcpy.  */
 
 register void *base __asm ("a5");
 
@@ -39,5 +40,6 @@ pass_by_value (void *p, const struct big *q)
 }
 
 /* { dg-final { scan-assembler "dbra" } } */
-/* { dg-final { scan-assembler "_memcpy" } } */
+/* { dg-final { scan-assembler-not "_memcpy" } } */
+/* { dg-final { scan-assembler-times "dbra" 3 } } */
 /* { dg-final { scan-assembler-not "link" } } */
