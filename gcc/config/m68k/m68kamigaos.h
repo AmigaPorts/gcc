@@ -254,6 +254,13 @@ amiga_declare_object = 0
     } \
       if (flag_resident) \
     builtin_define ("__resident__"); \
+      /* The arguments of each kind passed in registers, so that headers \
+	 and libraries can tell how the code calling them is compiled.  */ \
+      if (sas_regparm) \
+	builtin_define ("__SASREGPARM__"); \
+      if (sas_regparm || m68k_regparm > 0) \
+	builtin_define_with_int_value ("__REGPARM__", \
+				       sas_regparm ? 2 : m68k_regparm); \
     } \
   while (0)
 
