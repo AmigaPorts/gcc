@@ -1,9 +1,9 @@
 /* On the 68040 a spilled 64-bit value is read from its stack slot one word
    at a time where it is used.  LRA must not inherit both words into a
    register pair (often a pair of address registers, which every use then
-   copies into a data register) for an insn that reads only one word of it,
-   and IRA keeps DImode pseudos out of the address registers.  Four unrolled
-   SHA-512 rounds keep more 64-bit values live than there are registers.  */
+   copies into a data register) for an insn that reads only one word of it.
+   Four unrolled SHA-512 rounds keep more 64-bit values live than there are
+   registers.  */
 
 /* { dg-do compile } */
 /* { dg-options "-m68040 -O2 -fomit-frame-pointer -fdump-rtl-reload" } */
