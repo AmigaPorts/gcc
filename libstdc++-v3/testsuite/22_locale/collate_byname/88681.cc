@@ -17,6 +17,7 @@
 
 // { dg-options "-fno-inline" }
 // { dg-do link { target c++11 } }
+// { dg-skip-if "no facets for the old std::string" { *-*-amigaos* } }
 
 #undef _GLIBCXX_USE_CXX11_ABI
 #define _GLIBCXX_USE_CXX11_ABI 0
