@@ -24,6 +24,7 @@ test()
   VERIFY( n == 5 );
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 void
 test_wchar()
 {
@@ -43,9 +44,12 @@ test_wchar()
   n = std::formatted_size(L"{{{}}}", L"abc");
   VERIFY( n == 5 );
 }
+#endif
 
 int main()
 {
   test();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_wchar();
+#endif
 }

@@ -26,6 +26,7 @@ test()
   VERIFY( std::string_view(buf, 4) == "1,23" );
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 struct wpunct : std::numpunct<wchar_t>
 {
   std::string do_grouping() const override { return "\2"; }
@@ -47,6 +48,7 @@ test_wchar()
   VERIFY( len2 == 7 );
   VERIFY( std::wstring_view(buf, 4) == L"1,23" );
 }
+#endif
 
 template<typename I>
 struct move_only_iterator
@@ -79,12 +81,14 @@ test_move_only()
   VERIFY( str == "form" );
   VERIFY( len == 12 );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::vector<wchar_t> vec;
   move_only_iterator wmo(std::back_inserter(vec));
   auto [wres, wlen] = std::format_to_n(std::move(wmo), 9, L"for{:.3} hat{:c}",
 				       L"matte", (long)L'!');
   VERIFY( std::wstring_view(vec.data(), vec.size()) == L"format ha" );
   VERIFY( wlen == 11 );
+#endif
 }
 
 void
@@ -97,16 +101,20 @@ test_pr110990()
   VERIFY( len == 1 );
   VERIFY( ptr == buf + len );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   wchar_t wbuf[3];
   auto [wptr, wlen] = std::format_to_n(wbuf, 3, L"yz");
   VERIFY( wlen == 2 );
   VERIFY( wptr == wbuf + wlen );
+#endif
 }
 
 int main()
 {
   test();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_wchar();
+#endif
   test_move_only();
   test_pr110990();
 }

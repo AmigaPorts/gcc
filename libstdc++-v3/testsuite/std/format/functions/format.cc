@@ -347,6 +347,7 @@ test_char()
   VERIFY( s == "11110000 11110000 240 360 f0 F0" );
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 void
 test_wchar()
 {
@@ -394,6 +395,7 @@ test_wchar()
   ws = std::format(locx, L"{:L}", 0.5);
   VERIFY( ws == L"0.5" );
 }
+#endif
 
 void
 test_minmax()
@@ -529,10 +531,12 @@ test_unicode()
   // or just width 1 for single character.
   std::string sC = std::format("{:*<3}", "🤡");
   VERIFY( sC == "🤡*" );
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::wstring wsC = std::format(L"{:*<3}", L"🤡");
   VERIFY( wsC == L"🤡*" );
   wsC = std::format(L"{:*<3}", L'🤡');
   VERIFY( wsC == L"🤡*" );
+#endif
 
   // Verify that "£" has estimated field width 1, not strlen("£") == 2.
   std::string sL = std::format("{:*<3}", "£");
@@ -588,7 +592,9 @@ int main()
   test_locale();
   test_width();
   test_char();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_wchar();
+#endif
   test_minmax();
   test_p1652r1();
   test_pointer();

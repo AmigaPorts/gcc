@@ -32,5 +32,7 @@ check(std::basic_format_context<Out, charT>*)
 }
 
 static_assert( check( (std::format_context*)nullptr) );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( check( (std::wformat_context*)nullptr) );
+#endif
 static_assert( check( (std::basic_format_context<char*, char>*)nullptr) );

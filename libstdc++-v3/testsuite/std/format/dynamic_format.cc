@@ -11,6 +11,7 @@ test_char()
   VERIFY( s == "123" );
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 void
 test_wchar()
 {
@@ -18,6 +19,7 @@ test_wchar()
   auto s = std::format(std::dynamic_format(fmt), 456);
   VERIFY( s == L"0710" );
 }
+#endif
 
 void
 test_internal_api()
@@ -30,19 +32,27 @@ test_internal_api()
 }
 
 static_assert( noexcept(std::format_string<>(std::dynamic_format(""))) );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( noexcept(std::wformat_string<>(std::dynamic_format(L""))) );
+#endif
 static_assert( noexcept(std::format_string<int>(std::dynamic_format(""))) );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( noexcept(std::wformat_string<char>(std::dynamic_format(L""))) );
+#endif
 // A format string can be constructed from the result of std::dynamic_format
 // using copy elision, but cannot be constructed from an xvalue.
 static_assert( !std::is_constructible_v<std::format_string<>,
 					decltype(std::dynamic_format(""))&&> );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( !std::is_constructible_v<std::wformat_string<>,
 					decltype(std::dynamic_format(L""))&&> );
+#endif
 
 int main()
 {
   test_char();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_wchar();
+#endif
   test_internal_api();
 }

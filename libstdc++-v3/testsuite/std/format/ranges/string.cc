@@ -21,6 +21,7 @@ is_format_string_for(const char* str, Args&&... args)
   }
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 template<typename... Args>
 bool
 is_format_string_for(const wchar_t* str, Args&&... args)
@@ -32,6 +33,7 @@ is_format_string_for(const wchar_t* str, Args&&... args)
     return false;
   }
 }
+#endif
 
 template<typename Rg, typename CharT>
 bool is_range_formatter_spec_for(CharT const* spec, Rg&& rg)
@@ -54,10 +56,12 @@ void
 test_format_string()
 {
   // only CharT value types are supported
+#ifdef _GLIBCXX_USE_WCHAR_T
   VERIFY( !is_range_formatter_spec_for(L"s", std::vector<char>()) );
   VERIFY( !is_format_string_for(L"{:s}", std::vector<char>()) );
   VERIFY( !is_range_formatter_spec_for(L"s", std::vector<char>()) );
   VERIFY( !is_format_string_for(L"{:s}", std::vector<char>()) );
+#endif
   VERIFY( !is_range_formatter_spec_for("s", std::vector<int>()) );
   VERIFY( !is_format_string_for("{:s}", std::vector<int>()) );
 
@@ -372,7 +376,9 @@ int main()
 {
   test_format_string();
   test_outputs<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_outputs<wchar_t>();
+#endif
   test_nested();
   test_padding();
   test_escaping();

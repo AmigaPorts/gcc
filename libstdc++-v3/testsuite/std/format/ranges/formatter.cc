@@ -118,9 +118,13 @@ template<template<typename, typename> class Formatter>
 void test_outputs()
 {
   test_default<char, Formatter>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_default<wchar_t, Formatter>();
+#endif
   test_override<char, Formatter>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_override<wchar_t, Formatter>();
+#endif
 }
 
 void

@@ -19,10 +19,12 @@ void foo(std::basic_format_args<Context>);
 void
 test_ctad()
 {
+#ifdef _GLIBCXX_USE_WCHAR_T
   using std::basic_format_args;
   using std::make_format_args;
   using SomeContext = std::wformat_context;
 
   // foo(make_format_args<SomeContext>(...)); // won't work
   foo(basic_format_args(make_format_args<SomeContext>(x, y, z))); // should work
+#endif
 }

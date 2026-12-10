@@ -1548,6 +1548,12 @@ proc check_effective_target_random_device { } {
     return [v3_check_preprocessor_condition random_device $cond]
 }
 
+# Return 1 if the library supports wchar_t, 0 otherwise.
+proc check_effective_target_wchar_t { } {
+    set cond "defined _GLIBCXX_USE_WCHAR_T"
+    return [v3_check_preprocessor_condition wchar_t $cond]
+}
+
 # Return 1 if tbb parallel backend is available, 0 otherwise.
 proc check_effective_target_tbb_backend { } {
     return [check_v3_target_prop_cached et_tbb {

@@ -19,6 +19,7 @@ is_format_string_for(const char* str, Args&&... args)
   }
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 template<typename... Args>
 bool
 is_format_string_for(const wchar_t* str, Args&&... args)
@@ -30,6 +31,7 @@ is_format_string_for(const wchar_t* str, Args&&... args)
     return false;
   }
 }
+#endif
 
 void
 test_format_spec()
@@ -46,7 +48,9 @@ test_format_spec()
   VERIFY( is_format_string_for("{:?g}", p) );
   VERIFY( is_format_string_for("{:F^32?g}", p) );
   VERIFY( is_format_string_for("{:G<{}?g}", p, 32) );
+#ifdef _GLIBCXX_USE_WCHAR_T
   VERIFY( is_format_string_for(L"{:G<{}?g}", p, 32) );
+#endif
 
   VERIFY( ! is_format_string_for("{:g?}", p) );
 }
@@ -90,6 +94,7 @@ test_format()
 void
 test_format_invalid()
 {
+#ifdef _GLIBCXX_USE_WCHAR_T
   if constexpr (std::is_same_v<path::value_type, char>)
   {
     std::wstring res;
@@ -123,14 +128,17 @@ test_format_invalid()
     res = std::format("{:C>14?g}", p2);
     VERIFY( res == "CCC\"/\\x{d800}\"" );
   }
+#endif
 }
 
 int main()
 {
   test_format_spec();
   test_format<char, char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_format<char, wchar_t>();
   test_format<wchar_t, char>();
   test_format<wchar_t, wchar_t>();
+#endif
   test_format_invalid();
 }

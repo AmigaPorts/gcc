@@ -138,7 +138,9 @@ test_adaptor()
 {
   test_format_string<Adaptor>();
   test_output<char, Adaptor>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_output<wchar_t, Adaptor>();
+#endif
 
   static_assert(!std::formattable<Adaptor<int>, int>);
   static_assert(!std::formattable<Adaptor<int>, char32_t>);

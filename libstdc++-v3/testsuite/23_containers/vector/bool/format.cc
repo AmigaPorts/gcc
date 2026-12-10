@@ -69,5 +69,7 @@ int main()
 {
   test_format_string();
   test_output<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_output<wchar_t>();
+#endif
 }

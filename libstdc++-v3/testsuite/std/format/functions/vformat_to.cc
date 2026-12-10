@@ -39,6 +39,7 @@ test_move_only()
   static_assert(std::is_same_v<decltype(res), decltype(mo)>);
   VERIFY( str == "format that!" );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   const wchar_t warg1[] = L"matte";
   long warg2 = L'!';
   std::wstring wstr;
@@ -47,6 +48,7 @@ test_move_only()
 			      std::make_wformat_args(warg1, warg2));
   static_assert(std::is_same_v<decltype(wres), decltype(wmo)>);
   VERIFY( wstr == L"format that!" );
+#endif
 }
 
 int main()

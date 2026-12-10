@@ -27,13 +27,17 @@ test_concept() // [format.formattable]
 {
   static_assert( std::formattable<int, char> );
   static_assert( std::formattable<const int, char> );
+#ifdef _GLIBCXX_USE_WCHAR_T
   static_assert( std::formattable<int, wchar_t> );
   static_assert( std::formattable<const int, wchar_t> );
+#endif
   static_assert( std::formattable<char, char> );
   static_assert( std::formattable<char*, char> );
+#ifdef _GLIBCXX_USE_WCHAR_T
   static_assert( std::formattable<wchar_t, wchar_t> );
   static_assert( std::formattable<wchar_t*, wchar_t> );
   static_assert( std::formattable<char, wchar_t> );
+#endif
   static_assert( ! std::formattable<char*, wchar_t> );
   static_assert( ! std::formattable<wchar_t, char> );
   static_assert( ! std::formattable<wchar_t*, char> );

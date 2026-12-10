@@ -53,6 +53,7 @@ test_format()
 	       " | 25.708 | 17:26:25.708 | 1 | 51 | 51 | 1 | 51 | 12/19/22"
 	       " | 17:26:25 | 22 | 2022 | +0000 | UTC" );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::wstring ws = std::format(L"{:%a | %A | %b | %B | %c"
 				 " | %C | %d | %D | %e | %F | %g | %G | %h"
 				 " | %H | %I | %j | %m | %M | %p | %r | %R"
@@ -63,6 +64,7 @@ test_format()
 		 " | 17 | 05 | 353 | 12 | 26 | PM | 05:26:25 PM | 17:26"
 		 " | 25.708 | 17:26:25.708 | 1 | 51 | 51 | 1 | 51 | 12/19/22"
 		 " | 17:26:25 | 22 | 2022 | +0000 | UTC" );
+#endif
 
   auto st = std::chrono::time_point_cast<std::chrono::seconds>(t);
   auto loc = std::locale::classic();

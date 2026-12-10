@@ -45,8 +45,10 @@ test_format()
   std::string_view badspecs = "qQ";
 
   std::ostringstream ss;
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::wostringstream wss;
   const auto& ct = std::use_facet<std::ctype<wchar_t>>(wss.getloc());
+#endif
 
   for (char c : specs)
   {
@@ -69,6 +71,7 @@ test_format()
 		    "required by the chrono-specs") != s.npos);
     }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
     wchar_t wfmt[] = { L'{', L':', L'%', ct.widen(c), L'}' };
     try
     {
@@ -86,6 +89,7 @@ test_format()
       VERIFY(s.find("format argument does not contain the information "
 		    "required by the chrono-specs") != s.npos);
     }
+#endif
   }
 
   std::string s = ss.str();
@@ -95,12 +99,14 @@ test_format()
 	       " | 25.708 | 17:26:25.708 | 1 | 51 | 51 | 1 | 51 | 12/19/22"
 	       " | 17:26:25 | 22 | 2022 | +0000 | UTC | " );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::wstring ws = wss.str();
   VERIFY( ws == L"Mon | Monday | Dec | December | Mon Dec 19 17:26:25 2022"
 		 " | 20 | 19 | 12/19/22 | 19 | 2022-12-19 | 22 | 2022 | Dec"
 		 " | 17 | 05 | 353 | 12 | 26 | PM | 05:26:25 PM | 17:26"
 		 " | 25.708 | 17:26:25.708 | 1 | 51 | 51 | 1 | 51 | 12/19/22"
 		 " | 17:26:25 | 22 | 2022 | +0000 | UTC | " );
+#endif
 
   std::chrono::utc_seconds leap(1483228800s + 26s); // 1 Jan 2017
   s = std::format("{:%T}", leap - 1s);

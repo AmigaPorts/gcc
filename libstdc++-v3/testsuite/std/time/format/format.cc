@@ -121,10 +121,12 @@ test_move_only_iterator()
   std::format_to(std::move(mo), "{:%F} {:%T} {:%Q}", ut, st, 1s);
   VERIFY( str == "2022-12-20 13:42:07 1" );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::vector<wchar_t> vec;
   move_only_iterator wmo(std::back_inserter(vec));
   std::format_to(std::move(wmo), L"{:%F} {:%T} {:%Q}", ut, st, 2s);
   VERIFY( std::wstring_view(vec.data(), vec.size()) == L"2022-12-20 13:42:07 2" );
+#endif
 }
 
 int main()
