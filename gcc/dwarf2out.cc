@@ -480,6 +480,12 @@ switch_to_eh_frame_section (bool back ATTRIBUTE_UNUSED)
 #endif /* EH_FRAME_SECTION_NAME */
 
 #if defined(TARGET_AMIGAOS)
+#ifndef TARGET_AMIGAOS_VASM
+      /* A section of their own tells ld an FDE's reference to a function
+	 from a call to it: the FDE of a one-only copy that ld discards gets
+	 a pc_begin of 0, which the unwinder skips.  */
+      eh_frame_section = get_section (".eh_frame", flags, NULL);
+#endif
       fputs(
       "\t.section\t.data.__EH_FRAME_OBJECT__\n"
       "\t.align 2\n"
@@ -494,7 +500,10 @@ switch_to_eh_frame_section (bool back ATTRIBUTE_UNUSED)
       "\t.long\t__EH_FRAME_BEGIN__\n", asm_out_file);
       switch_to_section (eh_frame_section);
       fputs(
-      "\t.text\n\t.align 2\n"
+#ifdef TARGET_AMIGAOS_VASM
+      "\t.text\n"
+#endif
+      "\t.align 2\n"
       "\t__EH_FRAME_BEGIN__:\n", asm_out_file);
 
 #endif
