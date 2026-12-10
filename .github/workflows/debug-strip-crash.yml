@@ -1,0 +1,21 @@
+# debug-strip-crash: the AmigaOS-hosted build as a /ci from this repository
+# runs it, in /home/runner/work/gcc/gcc with this repository's caches, but
+# with the toolchain's debug-strip-crash branch, which runs strip under gdb
+# and valgrind when the build fails.  Not for merging.
+
+name: Debug the strip crash
+
+on:
+  push:
+    branches: [debug-strip-crash]
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    uses: AmigaPorts/m68k-amigaos-gcc/.github/workflows/toolchain.yml@debug-strip-crash
+    with:
+      ci_label: ci-amigaos
+      checkout_repo: AmigaPorts/m68k-amigaos-gcc
+      checkout_ref: debug-strip-crash
+      repos: gcc=https://github.com/AmigaPorts/gcc.git#debug-strip-crash
