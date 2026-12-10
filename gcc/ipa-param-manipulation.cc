@@ -293,7 +293,11 @@ ipa_param_adjustments::type_attribute_allowed_p (tree name)
       || is_attribute_p ("returns_nonnull", name)
       || is_attribute_p ("assume_aligned", name)
       || is_attribute_p ("nocf_check", name)
-      || is_attribute_p ("warn_unused_result", name))
+      || is_attribute_p ("warn_unused_result", name)
+      /* m68k's calling conventions: they name no parameter, and the
+	 clone keeps them.  */
+      || is_attribute_p ("stkparm", name)
+      || is_attribute_p ("regparm", name))
     return true;
   return false;
 }
