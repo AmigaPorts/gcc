@@ -12,17 +12,21 @@ std::string
 fdebug(char t)
 { return std::format("{:?}", t); }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 std::wstring
 fdebug(wchar_t t)
 { return std::format(L"{:?}", t); }
+#endif
 
 std::string
 fdebug(std::string_view t)
 { return std::format("{:?}", t); }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 std::wstring
 fdebug(std::wstring_view t)
 { return std::format(L"{:?}", t); }
+#endif
 
 
 #define WIDEN_(C, S) ::std::__format::_Widen<C>(S, L##S)
@@ -247,7 +251,7 @@ test_ill_formed_utf8_seq()
 void
 test_ill_formed_utf32()
 {
-#if UNICODE_ENC
+#if UNICODE_ENC && defined(_GLIBCXX_USE_WCHAR_T)
   std::wstring res;
 
   wchar_t ic1 = static_cast<wchar_t>(0xff'ffff);
@@ -719,6 +723,7 @@ void test_padding()
 #endif // UNICODE_ENC
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 void test_char_as_wchar()
 {
   std::wstring res;
@@ -732,6 +737,7 @@ void test_char_as_wchar()
   res = std::format(L"{:+<10?}", '\x10');
   VERIFY( res == LR"('\u{10}'++)" );
 }
+#endif
 
 template<typename T>
 struct DebugWrapper
@@ -810,32 +816,50 @@ void
 test_formatters_c()
 {
   test_formatters<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_formatters<wchar_t>();
   test_formatter_char<wchar_t, char>();
+#endif
 }
 
 int main()
 {
   test_basic_escapes<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_basic_escapes<wchar_t>();
+#endif
   test_ascii_escapes<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_ascii_escapes<wchar_t>();
+#endif
   test_extended_ascii<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_extended_ascii<wchar_t>();
+#endif
 
   test_unicode_escapes<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_unicode_escapes<wchar_t>();
+#endif
   test_grapheme_extend<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_grapheme_extend<wchar_t>();
+#endif
   test_replacement_char<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_replacement_char<wchar_t>();
+#endif
   test_ill_formed_utf8_seq();
   test_ill_formed_utf32();
 
   test_fill<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_fill<wchar_t>();
+#endif
   test_prec<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_prec<wchar_t>();
+#endif
 
   test_padding();
 

@@ -100,8 +100,10 @@ test_format()
   s = std::format("{:%Q} {:%q} {:%Q%q}", 6min + 1s, 44min, -22h);
   VERIFY( s == "361 min -22h" );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::wstring ws = std::format(L"{:%Q%q}", 81s);
   VERIFY( ws == L"81s" );
+#endif
 
   // Only print '-' on numeric fields for negative durations:
   s = std::format("{:%Q} {:%q} {:%q%Q}", -21h, -20h, -19h);

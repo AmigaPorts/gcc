@@ -4,11 +4,15 @@
 #include <format>
 
 static_assert( std::formattable<std::chrono::weekday, char> );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( std::formattable<std::chrono::weekday, wchar_t> );
+#endif
 static_assert( !std::formattable<std::chrono::weekday, char16_t> );
 
 static_assert( std::formattable<std::chrono::sys_days, char> );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( std::formattable<std::chrono::sys_days, wchar_t> );
+#endif
 static_assert( !std::formattable<std::chrono::sys_days, char16_t> );
 
 static_assert( !std::formattable<std::chrono::seconds, int> );

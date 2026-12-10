@@ -16,9 +16,11 @@ test_recommended_practice()
   using parse_manip = decltype(std::chrono::parse("", s));
   static_assert( stream_extractable<parse_manip, char> );
   static_assert( not stream_extractable<parse_manip, wchar_t> );
+#ifdef _GLIBCXX_USE_WCHAR_T
   using wparse_manip = decltype(std::chrono::parse(L"", s));
   static_assert( stream_extractable<wparse_manip, wchar_t> );
   static_assert( not stream_extractable<wparse_manip, char> );
+#endif
 
   // These properties are recommended by the standard, to avoid using a
   // parse manipulator that has a dangling reference to a format string.
@@ -26,8 +28,10 @@ test_recommended_practice()
   static_assert( not std::is_move_assignable_v<parse_manip> );
   static_assert( not stream_extractable<parse_manip&, char> );
   static_assert( not stream_extractable<const parse_manip&, char> );
+#ifdef _GLIBCXX_USE_WCHAR_T
   static_assert( not stream_extractable<wparse_manip&, wchar_t> );
   static_assert( not stream_extractable<const wparse_manip&, wchar_t> );
+#endif
 }
 
 template<typename... Args>
@@ -83,19 +87,23 @@ namespace N
     VERIFY( offset != nullptr );
   }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   struct E { };
 
   void
   from_stream(std::wistream&, const wchar_t*, E&, std::wstring* = nullptr,
 	      std::chrono::minutes* = nullptr)
   { }
+#endif
 }
 
 void
 test_adl()
 {
   using std::string;
+#ifdef _GLIBCXX_USE_WCHAR_T
   using std::wstring;
+#endif
   using std::chrono::minutes;
 
   string abbrev;
@@ -115,11 +123,13 @@ test_adl()
   // This satisfies the concept, but would fail the VERIFY assertion:
   static_assert( parsable<const char*, N::D, minutes> );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   // Wide strings.
   static_assert( parsable<const wchar_t*, N::E, wstring> );
   static_assert( parsable<const wchar_t*, N::E, wstring> );
   static_assert( parsable<const wchar_t*, N::E, minutes> );
   static_assert( parsable<const wchar_t*, N::E, wstring, minutes> );
+#endif
 
   // Check that invalid calls are properly constrained.
 
@@ -138,9 +148,11 @@ test_adl()
   static_assert( not parsable<const char*, N::D> );
   static_assert( not parsable<const char*, N::D, string> );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   // Mismatched strings
   static_assert( not parsable<string, std::chrono::year, wstring> );
   static_assert( not parsable<string, std::chrono::year, wstring, minutes> );
+#endif
 
   using Alloc = __gnu_test::SimpleAllocator<char>;
   using String = std::basic_string<char, std::char_traits<char>, Alloc>;
@@ -317,6 +329,7 @@ test_modifiers()
   VERIFY( s == 12s );
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 void
 test_wchar()
 {
@@ -329,6 +342,7 @@ test_wchar()
   VERIFY( is.good() );
   VERIFY( ms.count() == 125 );
 }
+#endif
 
 int main()
 {
@@ -337,5 +351,7 @@ int main()
   test_whitespace();
   test_errors();
   test_modifiers();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_wchar();
+#endif
 }

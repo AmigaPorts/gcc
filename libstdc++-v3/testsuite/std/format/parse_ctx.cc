@@ -5,8 +5,10 @@
 
 static_assert(std::is_constructible_v<std::format_parse_context,
 				      std::string_view>);
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert(std::is_constructible_v<std::wformat_parse_context,
 				      std::wstring_view>);
+#endif
 
 #if __cpp_lib_format < 202305
 constexpr bool construct_with_num_args = true;
@@ -17,6 +19,7 @@ constexpr bool construct_with_num_args = false;
 static_assert(std::is_constructible_v<std::format_parse_context,
 				      std::string_view, std::size_t>
 				      == construct_with_num_args);
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert(std::is_constructible_v<std::wformat_parse_context,
 				      std::wstring_view, std::size_t>
 				      == construct_with_num_args);
@@ -25,11 +28,14 @@ static_assert( ! std::is_constructible_v<std::format_parse_context,
 					 std::wstring_view>);
 static_assert( ! std::is_constructible_v<std::wformat_parse_context,
 					 std::string_view>);
+#endif
 
 static_assert( ! std::is_convertible_v<std::string_view,
 				       std::format_parse_context> );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( ! std::is_convertible_v<std::wstring_view,
 				       std::wformat_parse_context> );
+#endif
 
 static_assert( ! std::is_default_constructible_v<std::format_parse_context> );
 static_assert( ! std::is_copy_constructible_v<std::format_parse_context> );

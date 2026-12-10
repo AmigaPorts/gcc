@@ -26,6 +26,7 @@ is_format_string_for(const char* str, Args&&... args)
   }
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 template<typename... Args>
 bool
 is_format_string_for(const wchar_t* str, Args&&... args)
@@ -37,6 +38,7 @@ is_format_string_for(const wchar_t* str, Args&&... args)
     return false;
   }
 }
+#endif
 
 #define WIDEN_(C, S) ::std::__format::_Widen<C>(S, L##S)
 #define WIDEN(S) WIDEN_(CharT, S)
@@ -378,7 +380,9 @@ int main()
 {
   test_format_string();
   test_outputs<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_outputs<wchar_t>();
+#endif
   test_nested();
   test_padding();
 

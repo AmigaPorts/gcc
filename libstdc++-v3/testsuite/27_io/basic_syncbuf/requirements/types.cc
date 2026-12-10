@@ -37,5 +37,7 @@ void test01()
 {
   // Check for required typedefs
   using test_type = type_reqs<std::osyncstream>;
+#ifdef _GLIBCXX_USE_WCHAR_T
   using wtest_type = type_reqs<std::wosyncstream>;
+#endif
 }

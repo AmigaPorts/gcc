@@ -1,5 +1,6 @@
 // { dg-do compile { target c++20 } }
 // { dg-options "-Wno-unused-result" }
+// { dg-require-effective-target wchar_t }
 
 // LWG 3944. Formatters converting sequences of char to sequences of wchar_t
 

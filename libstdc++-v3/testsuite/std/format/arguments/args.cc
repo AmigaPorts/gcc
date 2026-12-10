@@ -7,7 +7,9 @@
 
 // LWG 4106. basic_format_args should not be default-constructible
 static_assert( ! std::is_default_constructible_v<std::format_args> );
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert( ! std::is_default_constructible_v<std::wformat_args> );
+#endif
 
 template<typename Ctx, typename T>
 bool equals(std::basic_format_arg<Ctx> fmt_arg, T expected) {
@@ -32,9 +34,11 @@ test_empty()
   VERIFY(!cargs.get(0));
   VERIFY(equals(cargs.get(0), std::monostate{}));
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::wformat_args wargs = std::make_wformat_args();
   VERIFY(!wargs.get(0));
   VERIFY(equals(wargs.get(0), std::monostate{}));
+#endif
 }
 
 enum E { ByGum };
@@ -85,6 +89,7 @@ test_args()
   std::string s = "tenfour";
   VERIFY(equals(std::format_args(std::make_format_args(s)).get(0), std::string_view("tenfour")));
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   char nine = '9';
   wchar_t ten = L'X';
   // This needs to be on the stack so that testing pointer equality works.
@@ -100,6 +105,7 @@ test_args()
   VERIFY(equals(wargs.get(3), 12.13L));
   VERIFY(equals(wargs.get(4), std::wstring_view(tenfour)));
   VERIFY(!wargs.get(5));
+#endif
 
   std::nullptr_t null;
   E eebygum = E::ByGum;

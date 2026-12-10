@@ -25,7 +25,9 @@ private:
 };
 
 static_assert(std::formattable<MyPair, char>);
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert(std::formattable<MyPair, wchar_t>);
+#endif
 
 struct MyRange
 {
@@ -49,5 +51,7 @@ private:
 };
 
 static_assert(std::formattable<MyRange, char>);
+#ifdef _GLIBCXX_USE_WCHAR_T
 static_assert(std::formattable<MyRange, wchar_t>);
+#endif
 

@@ -15,6 +15,7 @@ is_format_string_for(const char* str, Args&&... args)
   }
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 template<typename... Args>
 bool
 is_format_string_for(const wchar_t* str, Args&&... args)
@@ -26,6 +27,7 @@ is_format_string_for(const wchar_t* str, Args&&... args)
     return false;
   }
 }
+#endif
 
 void
 test_no_args()
@@ -157,11 +159,17 @@ test_format_spec()
 
   // Maximum integer value supported for widths and precisions is USHRT_MAX.
   VERIFY( is_format_string_for("{:65535}", 1) );
+#ifdef _GLIBCXX_USE_WCHAR_T
   VERIFY( is_format_string_for(L"{:65535}", 1) );
+#endif
   VERIFY( ! is_format_string_for("{:65536}", 1) );
+#ifdef _GLIBCXX_USE_WCHAR_T
   VERIFY( ! is_format_string_for(L"{:65536}", 1) );
+#endif
   VERIFY( ! is_format_string_for("{:9999999}", 1) );
+#ifdef _GLIBCXX_USE_WCHAR_T
   VERIFY( ! is_format_string_for(L"{:9999999}", 1) );
+#endif
 }
 
 void

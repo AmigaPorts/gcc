@@ -72,17 +72,21 @@ test_format()
   s = std::format("{}", hh_mm_ss{-42min});
   VERIFY( s == "-00:42:00" );
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   auto ws = std::format(L"{}", hh_mm_ss{1h + 23min + 45s});
   VERIFY( ws == L"01:23:45" );
   ws = std::format(L"{}", hh_mm_ss{-42min});
   VERIFY( ws == L"-00:42:00" );
+#endif
 
   // Locale-specific formats:
   auto loc = std::locale::classic();
   s = std::format(loc, "{:%r %OH:%OM:%OS}", hh_mm_ss{123456ms});
   VERIFY( s == "12:02:03 AM 00:02:03" );
+#ifdef _GLIBCXX_USE_WCHAR_T
   ws = std::format(loc, L"{:%r %OH:%OM:%OS}", hh_mm_ss{123456ms});
   VERIFY( ws == L"12:02:03 AM 00:02:03" );
+#endif
 }
 
 int main()

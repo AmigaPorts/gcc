@@ -30,6 +30,7 @@ is_format_string_for(const char* str, Args&&... args)
   }
 }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
 template<typename... Args>
 bool
 is_format_string_for(const wchar_t* str, Args&&... args)
@@ -41,6 +42,7 @@ is_format_string_for(const wchar_t* str, Args&&... args)
     return false;
   }
 }
+#endif
 
 template<typename Rg, typename CharT>
 bool is_range_formatter_spec_for(CharT const* spec, Rg&& rg)
@@ -153,7 +155,9 @@ template<class Range>
 void test_output_c(bool mapIsDefault = false)
 {
   test_output<char, Range>(mapIsDefault);
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_output<wchar_t, Range>(mapIsDefault);
+#endif
 }
 
 template<template<typename> class RangeT>

@@ -29,13 +29,15 @@ test_invalid()
   // The types in the pack must be unique.
   pc.check_dynamic_spec<int, bool, int>(0); // { dg-error "here" }
 
+#ifdef _GLIBCXX_USE_WCHAR_T
   std::wformat_parse_context wpc(L"");
   wpc.check_dynamic_spec<bool, wchar_t, int, unsigned, long long,
 			 unsigned long long, float, double, long double,
 			 const wchar_t*, std::wstring_view, const void*>(0);
-  wpc.check_dynamic_spec<char>(0); // { dg-error "here" }
-  wpc.check_dynamic_spec<char16_t>(0); // { dg-error "here" }
-  wpc.check_dynamic_spec<char32_t>(0); // { dg-error "here" }
+  wpc.check_dynamic_spec<char>(0); // { dg-error "here" "" { target wchar_t } }
+  wpc.check_dynamic_spec<char16_t>(0); // { dg-error "here" "" { target wchar_t } }
+  wpc.check_dynamic_spec<char32_t>(0); // { dg-error "here" "" { target wchar_t } }
+#endif
 }
 
 // Each failure above will trigger this static_assert:

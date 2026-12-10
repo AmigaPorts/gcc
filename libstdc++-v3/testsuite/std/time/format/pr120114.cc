@@ -119,7 +119,11 @@ test_formatted_value()
 int main()
 {
   test_from_format_string<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_from_format_string<wchar_t>();
+#endif
   test_formatted_value<char>();
+#ifdef _GLIBCXX_USE_WCHAR_T
   test_formatted_value<wchar_t>();
+#endif
 }
