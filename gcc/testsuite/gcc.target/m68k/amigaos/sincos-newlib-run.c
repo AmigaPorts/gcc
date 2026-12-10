@@ -1,5 +1,5 @@
 /* With newlib, the sin and cos of the same argument are one call to sincos,
-   not cexp, which computes an exponential too.  newlib has no sincosl.
+   for every type, not cexp, which computes an exponential too.
    amigaos.exp runs this file with -mcrt=newlib in place of the board's
    runtime.  */
 /* { dg-do run } */
@@ -43,6 +43,4 @@ main (void)
 /* { dg-final { scan-assembler-not "cexp" } } */
 /* { dg-final { scan-assembler-times {\m_sincosf\M} 1 } } */
 /* { dg-final { scan-assembler-times {\m_sincos\M} 1 } } */
-/* { dg-final { scan-assembler-not {\m_sincosl\M} } } */
-/* { dg-final { scan-assembler-times {\m_sinl\M} 1 } } */
-/* { dg-final { scan-assembler-times {\m_cosl\M} 1 } } */
+/* { dg-final { scan-assembler-times {\m_sincosl\M} 1 } } */
