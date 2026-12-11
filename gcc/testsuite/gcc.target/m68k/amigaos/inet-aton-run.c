@@ -1,12 +1,14 @@
 /* inet_aton() and inet_addr() parse dotted addresses in C, without a
    TCP/IP stack: libc-test's IPv4 cases, and whitespace after the address,
-   which glibc and the BSDs accept.  */
+   which glibc and the BSDs accept.  As with glibc, a number that overflows
+   32 bits is no address, and errno is left as it was.  */
 /* { dg-do run } */
 /* { dg-xfail-run-if "ixemul's libraries have the old BSD parser" { *-*-* } { "-mcrt=ixemul" } } */
 /* { dg-additional-options "-lsocket" { target libnix } } */
 /* { dg-additional-options "-lnet" { target clib2 } } */
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <stdio.h>
 
@@ -20,7 +22,13 @@ check (const char *s, int want_ok, unsigned long want)
   unsigned long addr;
 
   a.s_addr = 0x12345678;
+  errno = EINTR;
   ok = inet_aton (s, &a);
+  if (errno != EINTR)
+    {
+      printf ("inet_aton (\"%s\") changed errno to %d\n", s, errno);
+      fails++;
+    }
   if (ok != want_ok || (ok && a.s_addr != want))
     {
       printf ("inet_aton (\"%s\") = %d, %08lx; want %d, %08lx\n", s, ok,
@@ -68,6 +76,10 @@ main (void)
   check ("1.2.-4294967295.3", 0, 0);
   check ("1.2. 3.4", 0, 0);
   check ("10.0.0.1\xa0", 0, 0);
+  check ("4294967295", 1, 0xffffffff);
+  check ("4294967296", 0, 0);
+  check ("99999999999", 0, 0);
+  check ("0x100000000", 0, 0);
 
   return fails != 0;
 }
