@@ -274,6 +274,14 @@ static rtx_insn *subst_insn;
 
 static int subst_low_luid;
 
+/* The number of `subst' calls that combine_simplify_rtx has made on the
+   arms of a condition and that have not returned yet.  An arm can
+   simplify back to the expression it was taken from, which then splits
+   into the same arms again; param_max_combine_arm_depth bounds that
+   recursion.  */
+
+static int subst_arm_depth;
+
 /* This contains any hard registers that are used in newpat; reg_dead_at_p
    must consider all these registers to be always live.  */
 
@@ -5825,6 +5833,7 @@ combine_simplify_rtx (rtx x, machine_mode op0_mode, bool in_dest, bool in_cond)
 
       cond = if_then_else_cond (x, &true_rtx, &false_rtx);
       if (cond != 0
+	  && subst_arm_depth < param_max_combine_arm_depth
 	  /* If everything is a comparison, what we have is highly unlikely
 	     to be simpler, so don't use it.  */
 	  && ! (COMPARISON_P (x)
@@ -5844,10 +5853,12 @@ combine_simplify_rtx (rtx x, machine_mode op0_mode, bool in_dest, bool in_cond)
 	     false arms to store-flag values.  Be careful to use copy_rtx
 	     here since true_rtx or false_rtx might share RTL with x as a
 	     result of the if_then_else_cond call above.  */
+	  subst_arm_depth++;
 	  true_rtx = subst (copy_rtx (true_rtx), pc_rtx, pc_rtx,
 			    false, false, false);
 	  false_rtx = subst (copy_rtx (false_rtx), pc_rtx, pc_rtx,
 			     false, false, false);
+	  subst_arm_depth--;
 
 	  /* If true_rtx and false_rtx are not general_operands, an if_then_else
 	     is unlikely to be simpler.  */

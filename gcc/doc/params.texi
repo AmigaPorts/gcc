@@ -859,6 +859,14 @@ The maximum size, measured as number of RTLs, that can be recorded in an
 expression in the combiner for a pseudo-register as the last known value of
 that register.
 
+@paindex max-combine-arm-depth
+@item max-combine-arm-depth
+The maximum depth to which the RTL combiner simplifies the arms of a
+condition that it finds in an expression, when an arm holds a condition of
+its own.  At this depth it leaves the expression as it is.  An arm can
+simplify back to the expression it was taken from, and without the limit
+the combiner would then recurse until it runs out of stack.
+
 @paindex max-combine-insns
 @item max-combine-insns
 The maximum number of instructions the RTL combiner tries to combine.
