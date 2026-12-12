@@ -179,8 +179,14 @@ case "${host}" in
     GLIBCXX_CHECK_LINKER_FEATURES
     GLIBCXX_CHECK_MATH_SUPPORT
     GLIBCXX_CHECK_STDLIB_SUPPORT
-    AC_DEFINE(_GLIBCXX_USE_DEV_RANDOM)
-    AC_DEFINE(_GLIBCXX_USE_RANDOM_TR1)
+    # AmigaOS has no /dev/random: random_device uses getentropy() there.
+    case ${host} in
+      m68k*-*-amigaos*) ;;
+      *)
+	AC_DEFINE(_GLIBCXX_USE_DEV_RANDOM)
+	AC_DEFINE(_GLIBCXX_USE_RANDOM_TR1)
+	;;
+    esac
     GCC_CHECK_TLS
     AC_CHECK_FUNCS(__cxa_thread_atexit_impl)
     AC_CHECK_FUNCS(aligned_alloc posix_memalign memalign _aligned_malloc)
