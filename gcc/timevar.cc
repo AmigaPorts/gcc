@@ -164,14 +164,14 @@ get_time (struct timevar_time_def *now)
 #else
   clock_gettime (CLOCK_REALTIME, &ts);
 #endif
-  now->wall = ts.tv_sec * 1000000000 + ts.tv_nsec;
+  now->wall = (uint64_t) ts.tv_sec * 1000000000 + ts.tv_nsec;
   return;
 #define HAVE_WALL_TIME 1
 #endif
 #ifdef HAVE_GETTIMEOFDAY
   struct timeval tv;
   gettimeofday (&tv, NULL);
-  now->wall = tv.tv_sec * 1000000000 + tv.tv_usec * 1000;
+  now->wall = (uint64_t) tv.tv_sec * 1000000000 + tv.tv_usec * 1000;
 #define HAVE_WALL_TIME 1
 #endif
 }
