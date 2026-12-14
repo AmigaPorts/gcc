@@ -1606,7 +1606,31 @@ proc check_effective_target_ieee_floats { } {
 proc check_effective_target_net_ts_ip { } {
     return [check_v3_target_prop_cached et_net_ts_ip {
 	set cond "__has_include(<netinet/in.h>)"
-	return [v3_check_preprocessor_condition net_ts_ip $cond]
+	if { ![v3_check_preprocessor_condition net_ts_ip $cond] } {
+	    return 0
+	}
+	# AmigaOS has the socket headers with every C runtime, and the
+	# functions only in a libsocket.a: they are available where the
+	# net_ts options link them.
+	if { [istarget *-*-amigaos*] } {
+	    return [check_no_compiler_messages_nocache net_ts_ip executable {
+		// C++
+		#include <sys/socket.h>
+		#include <netdb.h>
+		#include <arpa/inet.h>
+		int main()
+		{
+		  struct addrinfo *res = 0;
+		  char buf[16];
+		  struct in_addr a = { 0 };
+		  if (getaddrinfo("localhost", 0, 0, &res) == 0)
+		    freeaddrinfo(res);
+		  return inet_ntop(AF_INET, &a, buf, sizeof buf) == 0
+			 || socket(AF_INET, SOCK_STREAM, 0) < 0;
+		}
+	    } [add_options_for_net_ts ""]]
+	}
+	return 1
     }]
 }
 
