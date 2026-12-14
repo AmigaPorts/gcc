@@ -299,6 +299,9 @@ proc add_options_for_net_ts { flags } {
     if { [istarget *-*-rtems*] } {
 	return "$flags -lbsd -Wl,--gc-sections"
     }
+    if { [istarget *-*-amigaos*] } {
+	return "$flags -lsocket"
+    }
     return $flags
 }
 
