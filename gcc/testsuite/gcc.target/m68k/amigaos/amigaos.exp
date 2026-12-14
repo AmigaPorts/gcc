@@ -293,7 +293,10 @@ foreach f [lsort [glob -nocomplain $srcdir/$subdir/*-run.c]] {
 	lappend run_tests $f
     }
 }
-amigaos_runtest gcc-dg-runtest $run_tests
+gcc-dg-runtest [lsearch -all -inline -not -glob $run_tests */gthread-*] "" ""
+# The gthread tests check the runtime rather than the code, and spend most
+# of their time waiting: -O2 is enough.
+dg-runtest [lsearch -all -inline -glob $run_tests */gthread-*] "-O2 [amigaos_thread_flags]" ""
 # With -fprofile-generate=<directory>, the name of a data file is the
 # object's absolute path, mangled.  Below this directory it is longer than
 # the 107 characters of an AmigaDOS name, and newlib's readdir() returns it
