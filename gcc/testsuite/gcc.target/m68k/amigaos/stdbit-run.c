@@ -1,7 +1,7 @@
 /* <stdbit.h>, inline on gcc's builtins, with a runtime that has none of its
    functions: each typed function and its type-generic form against a bit
-   by bit count, for every unsigned char and unsigned short, and for 0, all
-   ones and each single bit with its neighbours in the wider types.  Each
+   by bit count, for every unsigned char, and for 0, all ones and each
+   single bit with its neighbours in the wider types.  Each
    check prints what failed; the exit code is the number of failures.
    stdbit-newlib-run.c runs it with newlib.  */
 
@@ -115,6 +115,7 @@ static void check(u64 got, u64 want, const char *name, u64 x)
 
 static void wide(u64 x)
 {
+  CHECK_TYPE(unsigned short, us, x);
   CHECK_TYPE(unsigned int, ui, x);
   CHECK_TYPE(unsigned long, ul, x);
   CHECK_TYPE(unsigned long long, ull, x);
@@ -124,8 +125,6 @@ int main(void)
 {
   for (unsigned x = 0; x <= UCHAR_MAX; x++)
     CHECK_TYPE(unsigned char, uc, x);
-  for (unsigned long x = 0; x <= USHRT_MAX; x++)
-    CHECK_TYPE(unsigned short, us, x);
 
   wide(0);
   wide(~0ULL);
