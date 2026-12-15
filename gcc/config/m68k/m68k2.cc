@@ -727,6 +727,188 @@ m68k_fntype_regparm_p (const_tree fntype)
   return cum.num_of_regs > 0;
 }
 
+/* What the stack entry of a function does before it falls through to the
+   function itself (-mregparm-stack-entry).  The caller has passed every
+   argument on the stack, but for those whose declaration names a register,
+   and removes them all.  */
+
+struct m68k_stack_entry
+{
+  /* A register argument, or a part of one, to load from the stack.  */
+  struct load
+  {
+    unsigned int regno;
+    machine_mode mode;
+    HOST_WIDE_INT offset;
+  };
+
+  /* In argument order.  */
+  auto_vec<load> loads;
+
+  /* The long words of the stack arguments to move down to where they are
+     without the register arguments, from the first to the second offset,
+     in ascending order.  A function owns its stack arguments, so it may
+     overwrite them.  */
+  auto_vec<std::pair<HOST_WIDE_INT, HOST_WIDE_INT>> moves;
+};
+
+/* Work out in ENTRY the stack entry of function DECL.  Return false if it
+   can't have one, with a warning if WARN.  */
+
+static bool
+m68k_get_stack_entry (const_tree decl, struct m68k_stack_entry *entry,
+		      bool warn)
+{
+  const_tree fntype = TREE_TYPE (decl);
+  location_t loc = DECL_SOURCE_LOCATION (decl);
+  struct m68k_args cum;
+  /* The return address is at 0.  */
+  HOST_WIDE_INT from = UNITS_PER_WORD, to = UNITS_PER_WORD;
+
+  m68k_init_arg_regs (&cum, fntype);
+  const_tree parm = DECL_ARGUMENTS (decl);
+  for (const_tree arg = TYPE_ARG_TYPES (fntype);
+       arg && TREE_VALUE (arg) != void_type_node;
+       arg = TREE_CHAIN (arg), parm = parm ? DECL_CHAIN (parm) : NULL_TREE)
+    {
+      tree type = TREE_VALUE (arg);
+      int len;
+
+      /* Both kinds of callers pass it in the register its declaration
+	 names, which only the PARM_DECL has if a prototype differs: see
+	 m68k_init_cumulative_args.  */
+      if (parm && m68k_asmreg_param_regno (TREE_TYPE (parm), &len) != -1)
+	type = TREE_TYPE (parm);
+      if (m68k_asmreg_param_regno (type, &len) != -1)
+	{
+	  m68k_place_next_arg (&cum, type);
+	  continue;
+	}
+
+      /* C++ passes these by reference.  */
+      if (TREE_ADDRESSABLE (type))
+	type = build_pointer_type (type);
+
+      int regno = m68k_place_next_arg (&cum, type);
+      HOST_WIDE_INT size = int_size_in_bytes (type);
+      if (size < 0)
+	{
+	  if (warn)
+	    warning_at (loc, 0, "no stack entry for %qD: it has an argument "
+			"of variable size", decl);
+	  return false;
+	}
+      size = ROUND_UP (size, PARM_BOUNDARY / BITS_PER_UNIT);
+
+      if (regno == -1)
+	{
+	  if (from != to)
+	    for (HOST_WIDE_INT i = 0; i < size; i += UNITS_PER_WORD)
+	      entry->moves.safe_push (std::make_pair (from + i, to + i));
+	  to += size;
+	}
+      else
+	{
+	  /* An argument narrower than its slot is at the end of it, so
+	     loading the whole slot is right for all integers.  */
+	  machine_mode mode = SImode;
+	  if (FP_REGNO_P (regno))
+	    mode = GET_MODE_INNER (TYPE_MODE (type));
+
+	  for (int i = 0; i < cum.last_arg_len; i++)
+	    {
+	      /* Stack callers keep values there, and the entry has no place
+		 to restore them.  */
+	      if (!call_used_or_fixed_reg_p (regno + i))
+		{
+		  if (warn)
+		    warning_at (loc, 0, "no stack entry for %qD: it has an "
+				"argument in %qs, which a function has to "
+				"preserve", decl, reg_names[regno + i]);
+		  return false;
+		}
+	      HOST_WIDE_INT offset = from + i * GET_MODE_SIZE (mode);
+	      entry->loads.safe_push ({ (unsigned int) regno + i, mode,
+					offset });
+	    }
+	}
+      from += size;
+    }
+
+  /* Its callers may keep values in the registers that the entry loads.  */
+  if (!entry->loads.is_empty ()
+      && lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype)))
+    {
+      if (warn)
+	warning_at (loc, 0, "no stack entry for %qD, a %qs function", decl,
+		    "saveallregs");
+      return false;
+    }
+  return true;
+}
+
+/* Whether function DECL, which takes arguments in registers, can have a
+   stack entry.  If not and WARN, warn about it.  */
+
+bool
+m68k_stack_entry_p (const_tree decl, bool warn)
+{
+  struct m68k_stack_entry entry;
+  return m68k_get_stack_entry (decl, &entry, warn);
+}
+
+/* Output the code of the stack entry of function DECL to FILE, right before
+   the label of the function.  */
+
+void
+m68k_output_stack_entry (FILE *file, const_tree decl)
+{
+  struct m68k_stack_entry entry;
+  bool possible = m68k_get_stack_entry (decl, &entry, false);
+  gcc_assert (possible);
+
+  /* One movem loads arguments that are next to each other on the stack, if
+     their registers are in ascending order.  It is smaller than two moves,
+     and not slower on the 68000, but slower on later CPUs.  */
+  unsigned int min_movem = !TARGET_68020 || optimize_size ? 2 : 3;
+  unsigned int n = entry.loads.length ();
+  for (unsigned int i = 0, end; i < n; i = end)
+    {
+      const m68k_stack_entry::load &first = entry.loads[i];
+
+      for (end = i + 1; end < n; end++)
+	if (!INT_REGNO_P (first.regno)
+	    || !INT_REGNO_P (entry.loads[end].regno)
+	    || entry.loads[end].regno <= entry.loads[end - 1].regno
+	    || (entry.loads[end].offset
+		!= entry.loads[end - 1].offset + UNITS_PER_WORD))
+	  break;
+
+      if (end - i >= min_movem)
+	{
+	  fprintf (file, "\tmovem.l " HOST_WIDE_INT_PRINT_DEC "(%s),",
+		   first.offset, reg_names[SP_REG]);
+	  for (unsigned int j = i; j < end; j++)
+	    fprintf (file, "%s%s", j == i ? "" : "/",
+		     reg_names[entry.loads[j].regno]);
+	  fputc ('\n', file);
+	  continue;
+	}
+
+      end = i + 1;
+      const char *insn = (first.mode == SFmode ? "fmove.s"
+			  : first.mode == DFmode ? "fmove.d"
+			  : first.mode == XFmode ? "fmove.x" : "move.l");
+      fprintf (file, "\t%s " HOST_WIDE_INT_PRINT_DEC "(%s),%s\n", insn,
+	       first.offset, reg_names[SP_REG], reg_names[first.regno]);
+    }
+
+  for (const auto &move : entry.moves)
+    fprintf (file, "\tmove.l " HOST_WIDE_INT_PRINT_DEC "(%s),"
+	     HOST_WIDE_INT_PRINT_DEC "(%s)\n", move.first, reg_names[SP_REG],
+	     move.second, reg_names[SP_REG]);
+}
+
 void
 m68k_emit_regparm_clobbers (void)
 {

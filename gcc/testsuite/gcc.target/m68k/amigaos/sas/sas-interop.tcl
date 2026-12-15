@@ -86,7 +86,7 @@ proc sas_run { name driver caller callee opts xfail } {
 #  asm: SAS/C names an __asm function _name, gcc after its registers.
 #    To be fixed.
 array set sas_xfail {
-    struct {gcc->sas sas->gcc plain->sas}
+    struct {gcc->sas sas->gcc plain->sas sas->both}
     noargs {gcc->sas}
     asm {gcc->sas sas->gcc}
 }
@@ -114,9 +114,13 @@ foreach g {noargs core narrow struct asm fpu} {
     set callee_gcc "sas-$g-callee-gcc.o"
     set caller_gcc "sas-$g-caller-gcc.o"
     set caller_plain "sas-$g-caller-plain.o"
+    set callee_both "sas-$g-callee-both.o"
+    set callee_regparm "sas-$g-callee-regparm.o"
     if { ![sas_compile $sas_dir/$g-callee.c $callee_gcc "$reg -I$sas_dir"]
 	 || ![sas_compile $sas_dir/$g-caller.c $caller_gcc "$reg -I$sas_dir"]
-	 || ![sas_compile $sas_dir/$g-caller.c $caller_plain "-O2 $opts -I$sas_dir"] } {
+	 || ![sas_compile $sas_dir/$g-caller.c $caller_plain "-O2 $opts -I$sas_dir"]
+	 || ![sas_compile $sas_dir/$g-callee.c $callee_both "-O2 $opts -msasregparm -mregparm-stack-entry -I$sas_dir"]
+	 || ![sas_compile $sas_dir/$g-callee.c $callee_regparm "-O2 $opts -mregparm -mregparm-stack-entry -I$sas_dir"] } {
 	fail "sas $g: compile"
 	continue
     }
@@ -128,9 +132,13 @@ foreach g {noargs core narrow struct asm fpu} {
 	    gcc->sas $caller_gcc $obj/$g-callee-reg.o \
 	    sas->gcc $obj/$g-caller-reg.o $callee_gcc \
 	    sas->sas $obj/$g-caller-reg.o $obj/$g-callee-reg.o \
-	    plain->sas $caller_plain $obj/$g-callee-both.o] {
+	    plain->sas $caller_plain $obj/$g-callee-both.o \
+	    plain->both $caller_plain $callee_both \
+	    plain->regparm $caller_plain $callee_regparm \
+	    sas->both $obj/$g-caller-reg.o $callee_both] {
 	sas_run "sas $g $pair" $driver $caller $callee "-O2 $opts" \
 	    [expr { [lsearch -exact $xf $pair] >= 0 }]
     }
-    file delete $callee_gcc $caller_gcc $caller_plain
+    file delete $callee_gcc $caller_gcc $caller_plain $callee_both \
+	$callee_regparm
 }

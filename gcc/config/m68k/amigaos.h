@@ -212,6 +212,14 @@ do									\
        inlined.  A4-relative, resident and pc-relative code has no	\
        symbol interposition.  */					\
     flag_shlib = 0;							\
+    /* The two entry points need a name each.  */			\
+    if (flag_regparm_stack_entry)					\
+      {									\
+	if (TARGET_SHORT)						\
+	  error ("%<-mregparm-stack-entry%> is not supported with "	\
+		 "%<-mshort%>");					\
+	flag_mangle_regparm = 1;					\
+      }									\
     if (flag_sanitize)							\
       error ("%<-fsanitize%> is not supported on this target");		\
     /* Low memory is real here: address 4 holds SysBase, so reading	\
