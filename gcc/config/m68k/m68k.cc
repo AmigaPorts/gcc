@@ -1392,6 +1392,11 @@ m68k_save_reg (unsigned int regno, bool interrupt_handler,
       tree result = DECL_RESULT (current_function_decl);
       tree type;
 
+      /* link saves the caller's frame pointer.  A second save would hold
+	 this function's, which the unwinder would restore.  */
+      if (regno == FRAME_POINTER_REGNUM && frame_pointer_needed)
+	return false;
+
       if (!result || VOID_TYPE_P (TREE_TYPE (result)))
 	return true;
       type = TREE_TYPE (result);
