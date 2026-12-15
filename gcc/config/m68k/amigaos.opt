@@ -28,6 +28,10 @@ mmangle-regparm
 Target Var(flag_mangle_regparm)
 Name functions that take arguments in registers after their registers, SAS/C style.
 
+mregparm-stack-entry
+Target Var(flag_regparm_stack_entry)
+Give functions that take arguments in registers a second entry point for callers that pass them on the stack, as SAS/C's PARAMETERS=BOTH does; implies -mmangle-regparm.
+
 mrestore-a4
 Target Common Mask(RESTORE_A4)
 Restore a4 in public functions

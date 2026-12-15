@@ -74,3 +74,6 @@ amigaos_output_labelref (FILE *file, const char *name);
 
 extern void
 amigaos_declare_function_name (FILE *file, const char *name, tree decl);
+
+extern void
+amigaos_output_def_from_decls (FILE *file, tree decl, tree target);

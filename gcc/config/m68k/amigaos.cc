@@ -47,6 +47,7 @@
 #include "memmodel.h"
 #include "emit-rtl.h"
 #include "optabs.h"
+#include "cgraph.h"
 #include "config/m68k/amigaos.h"
 
 //#define MYDEBUG 1
@@ -296,15 +297,76 @@ amigaos_output_labelref (FILE *file, const char *name)
 #endif
 }
 
+/* The name of the stack entry of function DECL: its assembler name without
+   what -mmangle-regparm put in front of it.  NULL if DECL needs none: it
+   is local, or takes no argument in a register.  */
+
+static const char *
+amigaos_stack_entry_name (tree decl)
+{
+  if (!flag_regparm_stack_entry || !TREE_PUBLIC (decl))
+    return NULL;
+  const char *name = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (decl));
+  const char *at = name[0] == '*' ? NULL : strchr (name, '@');
+  return at ? at + 1 : NULL;
+}
+
+/* Make NAME, the stack entry of DECL, as visible to the linker as DECL.  */
+
+static void
+amigaos_export_stack_entry (FILE *file, tree decl, const char *name)
+{
+  if (DECL_WEAK (decl))
+    ASM_WEAKEN_LABEL (file, name);
+  else
+    targetm.asm_out.globalize_label (file, name);
+}
+
+/* ASM_OUTPUT_DEF_FROM_DECLS.  An alias of a function with a stack entry
+   has one too.  */
+
+void
+amigaos_output_def_from_decls (FILE *file, tree decl, tree target)
+{
+  ASM_OUTPUT_DEF (file, IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (decl)),
+		  IDENTIFIER_POINTER (target));
+
+  if (TREE_CODE (decl) != FUNCTION_DECL)
+    return;
+  symtab_node *node = symtab_node::get_for_asmname (target);
+  const char *stack_name = amigaos_stack_entry_name (decl);
+  if (!node || TREE_CODE (node->decl) != FUNCTION_DECL || !stack_name)
+    return;
+  const char *target_name = amigaos_stack_entry_name (node->decl);
+  if (target_name && m68k_stack_entry_p (node->decl, false))
+    {
+      amigaos_export_stack_entry (file, decl, stack_name);
+      ASM_OUTPUT_DEF (file, stack_name, target_name);
+    }
+}
+
 /* ASM_DECLARE_FUNCTION_NAME.  With -mmangle-regparm, a public function
    without arguments that would take them in registers keeps its name, so
    that calls to it from any code agree, and is also labelled @name, which
    SAS/C calls a __regargs function without arguments.  A function without
-   arguments is called the same way either way.  */
+   arguments is called the same way either way.
+
+   With -mregparm-stack-entry, a public function that takes arguments in
+   registers is also callable with all of them on the stack, by the name it
+   has without -mmangle-regparm.  The code at that label loads the registers
+   and falls through.  */
 
 void
 amigaos_declare_function_name (FILE *file, const char *name, tree decl)
 {
+  const char *stack_name = amigaos_stack_entry_name (decl);
+  if (stack_name && m68k_stack_entry_p (decl, true))
+    {
+      amigaos_export_stack_entry (file, decl, stack_name);
+      ASM_OUTPUT_LABEL (file, stack_name);
+      m68k_output_stack_entry (file, decl);
+    }
+
   if (flag_mangle_regparm && TREE_PUBLIC (decl) && name[0] != '*'
       && !strchr (name, '@'))
     {
@@ -339,6 +401,19 @@ amigaos_insert_attribute (tree decl, tree * attr)
 	  || lookup_attribute ("saveds", TYPE_ATTRIBUTES (TREE_TYPE (decl))))
       && !lookup_attribute ("no_icf", *attr))
     *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
+
+  /* A function has a stack entry only while it is public.  Code folding can
+     make a public function an alias of a local one, and link-time
+     optimization makes it local if it sees no use of its other name.  */
+  if (flag_regparm_stack_entry && TREE_CODE (decl) == FUNCTION_DECL
+      && TREE_PUBLIC (decl) && !DECL_IS_UNDECLARED_BUILTIN (decl))
+    {
+      if (!lookup_attribute ("no_icf", *attr))
+	*attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
+      if (!lookup_attribute ("externally_visible", *attr))
+	*attr = tree_cons (get_identifier ("externally_visible"), NULL_TREE,
+			   *attr);
+    }
 }
 
 /* Handle a chip, fast or far attribute; arguments as in struct
