@@ -121,6 +121,7 @@ extern void m68k_expand_epilogue (bool);
 extern const char *m68k_cpp_cpu_ident (const char *);
 extern const char *m68k_cpp_cpu_family (const char *);
 extern void init_68881_table (void);
+extern bool m68k_weak_external_p (const_rtx);
 extern rtx m68k_legitimize_call_address (rtx);
 extern rtx m68k_legitimize_sibcall_address (rtx);
 extern bool m68k_is_ok_for_sibcall (tree, tree);

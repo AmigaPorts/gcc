@@ -6192,6 +6192,36 @@ m68k_delegitimize_address (rtx orig_x)
 }
 
 
+/* Whether X is a weak symbol that can be left undefined, or one plus an
+   offset.  Such a symbol is at 0, which only an absolute address can be:
+   neither the PC nor a4 plus an offset is.  A weak symbol that is defined
+   in this unit, or that is a C++ entity every user of it emits, is never
+   at 0.  */
+
+bool
+m68k_weak_external_p (const_rtx x)
+{
+  if (GET_CODE (x) == CONST)
+    x = XEXP (x, 0);
+  if (GET_CODE (x) == PLUS)
+    x = XEXP (x, 0);
+  if (GET_CODE (x) != SYMBOL_REF)
+    return false;
+
+  tree decl = SYMBOL_REF_DECL (x);
+  if (!decl || !VAR_OR_FUNCTION_DECL_P (decl))
+    return false;
+
+  /* A weakref is a local name for such a symbol.  */
+  symtab_node *node = symtab_node::get (decl);
+  if (node && node->weakref)
+    return true;
+
+  /* With LTO, another partition may define it.  */
+  return (SYMBOL_REF_WEAK (x) && DECL_EXTERNAL (decl) && !DECL_COMDAT (decl)
+	  && !(node && node->in_other_partition));
+}
+
 /* A C compound statement to output to stdio stream STREAM the
    assembler syntax for an instruction operand that is a memory
    reference whose address is ADDR.  ADDR is an RTL expression.
@@ -6237,7 +6267,7 @@ print_operand_address (FILE *file, rtx addr)
 	  else
 	    fprintf (file, HOST_WIDE_INT_PRINT_DEC, INTVAL (addr));
 	}
-      else if (TARGET_PCREL)
+      else if (TARGET_PCREL && !m68k_weak_external_p (addr))
 	{
 	  /* (d16,PC) or (bd,PC,Xn) (with suppressed index register).  */
 	  fputc ('(', file);
