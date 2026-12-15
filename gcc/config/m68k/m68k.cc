@@ -2352,9 +2352,12 @@ m68k_ok_for_sibcall_p (tree decl, tree exp)
       rtx cfun_value;
       rtx call_value;
 
-      cfun_value = FUNCTION_VALUE (TREE_TYPE (DECL_RESULT (cfun->decl)),
-				   cfun->decl);
-      call_value = FUNCTION_VALUE (TREE_TYPE (exp), decl);
+      /* Where this function returns its value, and where the callee
+	 returns its own as seen by a caller: they differ when this one
+	 returns it in more registers (-mfp-ret-also-in-d0).  */
+      cfun_value = targetm.calls.function_value
+	(TREE_TYPE (DECL_RESULT (cfun->decl)), cfun->decl, true);
+      call_value = targetm.calls.function_value (TREE_TYPE (exp), decl, false);
 
       /* Check that the values are equal or that the result the callee
 	 function returns is superset of what the current function returns.  */

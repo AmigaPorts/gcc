@@ -98,6 +98,13 @@ amigaos_asm_out_destructor (rtx symbol, int priority);
 #undef  TARGET_ASM_DESTRUCTOR
 #define TARGET_ASM_DESTRUCTOR	amigaos_asm_out_destructor
 
+extern rtx
+amigaos_function_value (const_tree type, const_tree fn_decl_or_type,
+			bool outgoing);
+
+#undef  TARGET_FUNCTION_VALUE
+#define TARGET_FUNCTION_VALUE	amigaos_function_value
+
 
 /* Various ABI issues.  */
 
