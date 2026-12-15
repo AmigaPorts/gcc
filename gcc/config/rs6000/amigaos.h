@@ -527,6 +527,19 @@ do                                   \
     rs6000_isa_flags |= OPTION_MASK_MINIMAL_TOC; \
     TARGET_NO_FP_IN_TOC = 1;         \
   }                                  \
+  /* There is no libasan, libhwasan, libtsan, liblsan or libubsan  \
+     for AmigaOS, so instead of failing at link time, reject the   \
+     sanitizers that call into one.  UBSan checks that trap need   \
+     no runtime and stay available.  The test is the one the       \
+     driver's %:sanitize() uses to add those libraries.  */          \
+  if ((flag_sanitize & (SANITIZE_USER_ADDRESS                      \
+			| SANITIZE_USER_HWADDRESS                  \
+			| SANITIZE_THREAD | SANITIZE_LEAK))        \
+      || (flag_sanitize & ~flag_sanitize_trap                      \
+	  & (SANITIZE_UNDEFINED | SANITIZE_UNDEFINED_NONDEFAULT)))    \
+    error ("%<-fsanitize%> needs a runtime library that does not "  \
+	   "exist on this target; only %<-fsanitize=undefined%> "    \
+	   "with %<-fsanitize-trap%> is supported");                \
 } while(0)
 
 #undef SUBTARGET_INIT_BUILTINS
