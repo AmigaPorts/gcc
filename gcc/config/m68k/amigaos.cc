@@ -45,6 +45,7 @@
 #include "function.h"
 #include "stor-layout.h"
 #include "memmodel.h"
+#include "emit-rtl.h"
 #include "optabs.h"
 #include "config/m68k/amigaos.h"
 
@@ -441,6 +442,32 @@ amigaos_asm_out_destructor (rtx symbol, int priority)
     assemble_addr_to_section (symbol, dtors_section);
   else
     assemble_addr_to_section (symbol, amigaos_cdtor_section (priority, false));
+}
+
+/* Implement TARGET_FUNCTION_VALUE.  With an FPU, a float or double comes
+   back in fp0.  With -mfp-ret-also-in-d0, the function being compiled
+   returns it in d0 (d0/d1 for a double) too, where GCC 2.95 returned it
+   on AmigaOS and where soft-float code reads it, so that a library built
+   for an FPU can serve both kinds of callers.  A call still reads only
+   fp0.  */
+rtx
+amigaos_function_value (const_tree type,
+			const_tree fn_decl_or_type ATTRIBUTE_UNUSED,
+			bool outgoing)
+{
+  machine_mode mode = TYPE_MODE (type);
+  rtx value = m68k_libcall_value (mode);
+
+  if (outgoing && flag_fp_ret_also_in_d0 && TARGET_68881
+      && (mode == SFmode || mode == DFmode))
+    return gen_rtx_PARALLEL (mode,
+			     gen_rtvec (2,
+					gen_rtx_EXPR_LIST (VOIDmode, value,
+							   const0_rtx),
+					gen_rtx_EXPR_LIST (VOIDmode,
+							   gen_rtx_REG (mode, D0_REG),
+							   const0_rtx)));
+  return value;
 }
 
 /* Output assembly to switch to section NAME with attribute FLAGS.  */
