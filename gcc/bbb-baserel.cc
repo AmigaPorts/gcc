@@ -104,17 +104,25 @@ namespace
   static rtx cur_symbol[8];
   static rtx cur_tmp_reg[8];
 
-  /* Is DECL addressed through a4?  Only a writable variable in the data
+  /* Is SYMBOL addressed through a4?  Only a writable variable in the data
      segment is; everything else keeps its absolute address.  A bare
      symbol and a symbol plus offset must agree on this: the hunk linker
      resolves a4-relative relocs as data-hunk offsets, so a text or
      far-section target would get a wrong, in-range displacement.  */
-  static bool baserel_symbol_p (tree decl)
+  static bool baserel_symbol_p (const_rtx symbol)
   {
+    tree decl = SYMBOL_REF_DECL (symbol);
     if (!decl)
       return false;
     // only handle VAR non CONST
     if (decl->base.code != VAR_DECL)
+      return false;
+
+    /* A weak variable that nothing defines is at 0, which a4 plus an offset
+       can't be.  The absolute address is as good when it is defined.  Not so
+       in a resident program, where only a4 reaches this instance's data: ld
+       reports the variable there if nothing defines it.  */
+    if (!flag_resident && m68k_weak_external_p (symbol))
       return false;
 
     // a section means: a4 unless the section is ".datachip" ".datafast" ".datafar"
@@ -175,7 +183,7 @@ namespace
     enum rtx_code code = GET_CODE(*x);
     if (code == SYMBOL_REF)
       {
-	if (!baserel_symbol_p (SYMBOL_REF_DECL (*x)))
+	if (!baserel_symbol_p (*x))
 	  return 0;
 
 //	  if (decl)
@@ -271,7 +279,7 @@ namespace
             /* Same verdict as for the bare symbol: a read-only object, a
                function, or a chip/fast/far variable keeps its absolute
                address, offset or not.  */
-            if (!baserel_symbol_p (SYMBOL_REF_DECL (symbol)))
+            if (!baserel_symbol_p (symbol))
               return 0;
 
             /* An insn can hold the same address twice, and need both to
