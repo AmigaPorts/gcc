@@ -225,6 +225,11 @@ do									\
 	if (TARGET_SHORT)						\
 	  error ("%<-mregparm-stack-entry%> is not supported with "	\
 		 "%<-mshort%>");					\
+	/* The function would pop only the arguments that its register	\
+	   callers push.  */						\
+	if (TARGET_RTD)							\
+	  error ("%<-mregparm-stack-entry%> is not supported with "	\
+		 "%<-mrtd%>");						\
 	flag_mangle_regparm = 1;					\
       }									\
     if (flag_sanitize)							\
