@@ -65,6 +65,9 @@ TEST (bigstruct, (long a, struct s40 b, long c, struct s8 d, long e),
       a == 1 && b.a[0] == 2 && b.a[9] == 3 && c == 4 && d.a == 5 && d.b == 6
       && e == 7,
       (1, (struct s40) { { [0] = 2, [9] = 3 } }, 4, (struct s8) { 5, 6 }, 7))
+/* Passed as its first field, a pointer.  */
+typedef union { long *p; short *s; } either __attribute__ ((transparent_union));
+TEST (transparent, (either a, long b), *a.p == 7 && b == 2, (v, 2))
 TEST (named, (long a, long b __asm ("d2"), long c, long d __asm ("a0"), long e),
       a == 1 && b == 2 && c == 3 && d == 4 && e == 5, (1, 2, 3, 4, 5))
 
@@ -90,6 +93,7 @@ main (int argc, char **argv)
   test_complexes ();
   test_structs ();
   test_bigstruct ();
+  test_transparent ();
   test_named ();
   struct s12 r = in_memory (1, v, v + 1), s = stack_in_memory (1, v, v + 1);
   if (r.a != 1 || r.b != 7 || r.c != 8 || s.a != 1 || s.b != 7 || s.c != 8)

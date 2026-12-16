@@ -612,6 +612,20 @@ m68k_asmreg_param_regno (const_tree type, int *nregs)
   return regno;
 }
 
+/* The type that is passed for an argument of type TYPE, as in assign_parms:
+   a pointer for a C++ class that is passed by reference, and the first
+   field of a transparent union.  */
+
+static const_tree
+m68k_passed_type (const_tree type)
+{
+  if (TREE_ADDRESSABLE (type))
+    return build_pointer_type (const_cast<tree> (type));
+  if (TYPE_TRANSPARENT_AGGR (type))
+    return TREE_TYPE (first_field (type));
+  return type;
+}
+
 /* Where the next argument, of type TYPE, goes in the call CUM describes:
    its register, or -1 for the stack.  Advances CUM past it.  */
 
@@ -623,6 +637,7 @@ m68k_place_next_arg (struct m68k_args *cum, const_tree type)
 
   if (regno == -1)
     {
+      type = m68k_passed_type (type);
       regno = m68k_arg_regno (cum, TYPE_MODE (type), type);
       len = cum->last_arg_len;
     }
@@ -686,6 +701,7 @@ m68k_fntype_arg_regs (const_tree fntype, bool *sas)
     {
       const_tree type = TREE_VALUE (arg);
       int regno = m68k_place_next_arg (&cum, type);
+      type = m68k_passed_type (type);
       int sasregno = m68k_arg_regno (&sascum, TYPE_MODE (type), type);
 
       if (sasregno != -1)
@@ -771,7 +787,7 @@ m68k_get_stack_entry (const_tree decl, struct m68k_stack_entry *entry,
        arg && TREE_VALUE (arg) != void_type_node;
        arg = TREE_CHAIN (arg), parm = parm ? DECL_CHAIN (parm) : NULL_TREE)
     {
-      tree type = TREE_VALUE (arg);
+      const_tree type = TREE_VALUE (arg);
       int len;
 
       /* Both kinds of callers pass it in the register its declaration
@@ -785,10 +801,7 @@ m68k_get_stack_entry (const_tree decl, struct m68k_stack_entry *entry,
 	  continue;
 	}
 
-      /* C++ passes these by reference.  */
-      if (TREE_ADDRESSABLE (type))
-	type = build_pointer_type (type);
-
+      type = m68k_passed_type (type);
       int regno = m68k_place_next_arg (&cum, type);
       HOST_WIDE_INT size = int_size_in_bytes (type);
       if (size < 0)

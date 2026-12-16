@@ -28,6 +28,7 @@ object::~object () { alive--; }
 long object::member (long a, long b, long c) { return x - a * 100 - b * 10 - c; }
 
 REG long by_reference (long a, object o, long b) { return a + o.x + b; }
+REG long only_reference (object o) { return o.x; }
 
 template<typename T> REG T instance (T a, T b, T c) { return a * 100 + b * 10 + c; }
 template long instance<long> (long, long, long);
@@ -37,6 +38,7 @@ void stack_ctor (void *self, long, long, long) STACK ("_ZN6objectC1Elll");
 void stack_dtor (void *self) STACK ("_ZN6objectD1Ev");
 long stack_member (void *self, long, long, long) STACK ("_ZN6object6memberElll");
 long stack_by_reference (long, object, long) STACK ("_Z12by_referencel6objectl");
+long stack_only_reference (object) STACK ("_Z14only_reference6object");
 long stack_instance (long, long, long) STACK ("_Z8instanceIlET_S0_S0_S0_");
 
 int
@@ -49,6 +51,8 @@ main ()
     if (stack_member (&o, 1, 2, 1) != 2)
       abort ();
     if (by_reference (1, o, 2) != 126 || stack_by_reference (1, o, 2) != 126)
+      abort ();
+    if (only_reference (o) != 123 || stack_only_reference (o) != 123)
       abort ();
     if (instance (4L, 5L, 6L) != 456 || stack_instance (4, 5, 6) != 456)
       abort ();
