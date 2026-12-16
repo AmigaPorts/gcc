@@ -277,7 +277,16 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 	}
     }
 
+#ifdef TARGET_AMIGAOS
+  /* The name of a function without a prototype can't say where its arguments
+     are.  It is the one for stack callers.  */
+  if (flag_mangle_regparm && !prototype_p (fntype))
+    cum->num_of_regs = 0;
+#endif
+
   /* If this is a vararg call, put all arguments on stack.  */
+  if (TYPE_NO_NAMED_ARGS_STDARG_P (fntype))
+    cum->num_of_regs = 0;
   if (cum->num_of_regs)
     for (const_tree param = TYPE_ARG_TYPES (fntype); param;
 	 param = TREE_CHAIN (param))
@@ -305,7 +314,8 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
   *cump = decl == current_function_decl;
   if (sas_regparm)
     m68k_regparm = 2;
-  if (!fntype && decl)
+  /* A call made before the function's prototype was seen has the old type.  */
+  if (decl && (!fntype || !prototype_p (fntype)))
     fntype = TREE_TYPE(decl);
 
   /* SBF: see expr.c:init_block_clear_fn
