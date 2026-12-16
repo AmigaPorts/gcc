@@ -621,7 +621,7 @@ m68k_passed_type (const_tree type)
 {
   if (TREE_ADDRESSABLE (type))
     return build_pointer_type (const_cast<tree> (type));
-  if (TYPE_TRANSPARENT_AGGR (type))
+  if (RECORD_OR_UNION_TYPE_P (type) && TYPE_TRANSPARENT_AGGR (type))
     return TREE_TYPE (first_field (type));
   return type;
 }
