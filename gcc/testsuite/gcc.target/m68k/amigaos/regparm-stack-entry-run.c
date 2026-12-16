@@ -1,4 +1,5 @@
 /* { dg-do run } */
+/* { dg-skip-if "not supported" { *-*-* } { "-flto" } { "" } } */
 /* { dg-additional-options "-mregparm -mregparm-stack-entry" } */
 
 /* Call functions by both of their entries.  main() is one of them: the
