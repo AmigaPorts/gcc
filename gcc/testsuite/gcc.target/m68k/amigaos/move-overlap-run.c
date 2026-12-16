@@ -1,6 +1,6 @@
 /* { dg-do run } */
-/* Overlapping memmove through pointers: the movmemsi expander cannot
-   prove the copy direction here and must leave it to the library.
+/* Check both directions of overlapping memmove through pointers.
+   The expander may inline a move with a known displacement.
    The AmigaOS test driver supplies the optimization/allocator/CPU matrix. */
 #include <stdlib.h>
 
