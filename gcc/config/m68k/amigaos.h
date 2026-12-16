@@ -223,6 +223,11 @@ do									\
 	if (TARGET_RTD)							\
 	  error ("%<-mregparm-stack-entry%> is not supported with "	\
 		 "%<-mrtd%>");						\
+	/* The linker sees only the function's own name in an LTO object,	\
+	   and lto1 compiles all callers with the same -mregparm.  */	\
+	if (flag_lto)							\
+	  error ("%<-mregparm-stack-entry%> is not supported with "	\
+		 "%<-flto%>");						\
 	flag_mangle_regparm = 1;					\
       }									\
     if (flag_sanitize)							\

@@ -310,10 +310,10 @@ amigaos_stack_entry_name (tree decl)
   return at ? at + 1 : NULL;
 }
 
-/* Make NAME, the stack entry of DECL, as visible to the linker as DECL.  */
+/* Make NAME, another label of DECL, as visible to the linker as DECL.  */
 
 static void
-amigaos_export_stack_entry (FILE *file, tree decl, const char *name)
+amigaos_export_label (FILE *file, tree decl, const char *name)
 {
   if (DECL_WEAK (decl))
     ASM_WEAKEN_LABEL (file, name);
@@ -339,7 +339,7 @@ amigaos_output_def_from_decls (FILE *file, tree decl, tree target)
   const char *target_name = amigaos_stack_entry_name (node->decl);
   if (target_name && m68k_stack_entry_p (node->decl, false))
     {
-      amigaos_export_stack_entry (file, decl, stack_name);
+      amigaos_export_label (file, decl, stack_name);
       ASM_OUTPUT_DEF (file, stack_name, target_name);
     }
 }
@@ -361,7 +361,7 @@ amigaos_declare_function_name (FILE *file, const char *name, tree decl)
   const char *stack_name = amigaos_stack_entry_name (decl);
   if (stack_name && m68k_stack_entry_p (decl, true))
     {
-      amigaos_export_stack_entry (file, decl, stack_name);
+      amigaos_export_label (file, decl, stack_name);
       ASM_OUTPUT_LABEL (file, stack_name);
       m68k_output_stack_entry (file, decl);
     }
@@ -377,7 +377,7 @@ amigaos_declare_function_name (FILE *file, const char *name, tree decl)
 	{
 	  const char *at = ACONCAT (("@", name, NULL));
 
-	  targetm.asm_out.globalize_label (file, at);
+	  amigaos_export_label (file, decl, at);
 	  ASM_OUTPUT_LABEL (file, at);
 	}
     }
@@ -401,18 +401,14 @@ amigaos_insert_attribute (tree decl, tree * attr)
       && !lookup_attribute ("no_icf", *attr))
     *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
 
-  /* A function has a stack entry only while it is public.  Code folding can
-     make a public function an alias of a local one, and link-time
-     optimization makes it local if it sees no use of its other name.  */
+  /* A function has a stack entry only while it is public, and code folding
+     can make a public function an alias of a local one.  */
   if (flag_regparm_stack_entry && TREE_CODE (decl) == FUNCTION_DECL
-      && TREE_PUBLIC (decl) && !DECL_IS_UNDECLARED_BUILTIN (decl))
-    {
-      if (!lookup_attribute ("no_icf", *attr))
-	*attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
-      if (!lookup_attribute ("externally_visible", *attr))
-	*attr = tree_cons (get_identifier ("externally_visible"), NULL_TREE,
-			   *attr);
-    }
+      && TREE_PUBLIC (decl) && !DECL_IS_UNDECLARED_BUILTIN (decl)
+      && TYPE_ARG_TYPES (TREE_TYPE (decl))
+      && TREE_VALUE (TYPE_ARG_TYPES (TREE_TYPE (decl))) != void_type_node
+      && !lookup_attribute ("no_icf", *attr))
+    *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
 }
 
 /* Handle a chip, fast or far attribute; arguments as in struct

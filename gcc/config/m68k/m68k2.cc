@@ -867,6 +867,15 @@ m68k_get_stack_entry (const_tree decl, struct m68k_stack_entry *entry,
 		    "saveallregs");
       return false;
     }
+  if (!entry->loads.is_empty ()
+      && (m68k_get_function_kind (const_cast<tree> (decl))
+	  != m68k_fk_normal_function))
+    {
+      if (warn)
+	warning_at (loc, 0, "no stack entry for %qD, an interrupt function",
+		    decl);
+      return false;
+    }
   return true;
 }
 

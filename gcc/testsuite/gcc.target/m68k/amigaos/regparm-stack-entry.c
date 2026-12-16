@@ -42,6 +42,19 @@ __attribute__ ((stkparm)) long stk (long a) { return a; }
 /* { dg-final { scan-assembler {\n_stk:} } } */
 /* { dg-final { scan-assembler-not {"@stk"} } } */
 
+/* Local, though its definition doesn't say so.  */
+static long late_local (long a, long b);
+long calls_late_local (long a) { return late_local (a, 2); }
+__attribute__ ((noipa)) long late_local (long a, long b) { return a * b + 7; }
+/* { dg-final { scan-assembler-not {\n_late_local:} } } */
+
+/* Both names are weak, also without arguments.  */
+long __attribute__ ((weak)) weak_noargs (void) { return 1; }
+/* { dg-final { scan-assembler {\t\.weak\t_weak_noargs\n} } } */
+/* { dg-final { scan-assembler {\t\.weak\t"@weak_noargs"\n} } } */
+
+__interrupt void irq (long *p) { *p = 1; } /* { dg-warning "no stack entry for 'irq', an interrupt function" } */
+
 __saveallregs void sar (long a) {} /* { dg-warning "no stack entry for 'sar', a 'saveallregs' function" } */
 __saveallregs void sar_named (long a __asm ("d0")) {}
 
