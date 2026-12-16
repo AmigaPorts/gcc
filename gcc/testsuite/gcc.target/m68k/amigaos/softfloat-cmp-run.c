@@ -1,6 +1,7 @@
-/* The soft-float compares, ==, !=, <, <=, > and >= on doubles and floats,
-   on every pair of signed zeros, subnormals, normal numbers, the largest
-   ones, infinities and NaNs, against an order computed on the bits.
+/* The soft-float compares, ==, !=, <, <=, > and >= and isunordered () on
+   doubles and floats, on every pair of signed zeros, subnormals, normal
+   numbers, the largest ones, infinities and NaNs, and on random pairs that
+   differ in a few bits.  The expected order is computed from the bits.
    -lgcc comes before the C library, so the compares are libgcc's.  */
 
 /* { dg-do run } */
@@ -45,22 +46,12 @@ order_f (u32 x, u32 y)
   return kx < ky ? -1 : kx > ky;
 }
 
-/* gcc calls them only through the operators below; programs may call
-   them directly.  1 if unordered.  */
-extern int __cmpdf2 (double, double);
-extern int __cmpsf2 (float, float);
-
-static int
-sign (int v)
-{
-  return (v > 0) - (v < 0);
-}
-
 #define CHECK(a, b, o)							\
   do									\
     if ((a == b) != (o == 0) || (a != b) != (o != 0)			\
 	|| (a < b) != (o == -1) || (a <= b) != (o == -1 || o == 0)	\
-	|| (a > b) != (o == 1) || (a >= b) != (o == 1 || o == 0))	\
+	|| (a > b) != (o == 1) || (a >= b) != (o == 1 || o == 0)	\
+	|| !__builtin_isunordered (a, b) != (o != 2))			\
       abort ();								\
   while (0)
 
@@ -82,40 +73,63 @@ static const u32 fv[] = {
   0xff800000, 0x7f800001, 0x7fc00000, 0xffffffff, 0x40000000, 0xc0000000
 };
 
+static void
+check_d (u32 xh, u32 xl, u32 yh, u32 yl)
+{
+  union { double d; u32 l[2]; } x = { .l = { xh, xl } }, y = { .l = { yh, yl } };
+  volatile double a = x.d, b = y.d;
+  int o = order_d (xh, xl, yh, yl);
+
+  CHECK (a, b, o);
+}
+
+static void
+check_f (u32 xl, u32 yl)
+{
+  union { float f; u32 l; } x = { .l = xl }, y = { .l = yl };
+  volatile float a = x.f, b = y.f;
+  int o = order_f (xl, yl);
+
+  CHECK (a, b, o);
+}
+
+static u32
+next_random (void)
+{
+  static u32 x = 0x12345678;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  return x;
+}
+
 int
 main (void)
 {
   for (unsigned i = 0; i < sizeof (dv) / sizeof (dv[0]); i++)
     for (unsigned j = 0; j < sizeof (dv) / sizeof (dv[0]); j++)
-      {
-	union { double d; u32 l[2]; } x, y;
-	volatile double a, b;
-	int o = order_d (dv[i][0], dv[i][1], dv[j][0], dv[j][1]);
-
-	x.l[0] = dv[i][0];
-	x.l[1] = dv[i][1];
-	y.l[0] = dv[j][0];
-	y.l[1] = dv[j][1];
-	a = x.d;
-	b = y.d;
-	CHECK (a, b, o);
-	if (sign (__cmpdf2 (a, b)) != (o == 2 ? 1 : o))
-	  abort ();
-      }
+      check_d (dv[i][0], dv[i][1], dv[j][0], dv[j][1]);
   for (unsigned i = 0; i < sizeof (fv) / sizeof (fv[0]); i++)
     for (unsigned j = 0; j < sizeof (fv) / sizeof (fv[0]); j++)
-      {
-	union { float f; u32 l; } x, y;
-	volatile float a, b;
-	int o = order_f (fv[i], fv[j]);
+      check_f (fv[i], fv[j]);
 
-	x.l = fv[i];
-	y.l = fv[j];
-	a = x.f;
-	b = y.f;
-	CHECK (a, b, o);
-	if (sign (__cmpsf2 (a, b)) != (o == 2 ? 1 : o))
-	  abort ();
-      }
+  for (int i = 0; i < 3000; i++)
+    {
+      u32 h = next_random (), l = next_random (), bits = next_random ();
+
+      /* Make some of them infinities, NaNs and zeros.  */
+      if ((bits & 15) == 0)
+	h |= 0x7ff00000;
+      else if ((bits & 15) == 1)
+	h &= 0x80000000;
+      if ((bits & 0x70) == 0)
+	l = 0;
+      u32 h2 = bits & 0x100 ? h : h ^ (bits & 0x80000003);
+      u32 l2 = bits & 0x200 ? l : bits & 0x400 ? l ^ 0x80000000 : ~l;
+      check_d (h, l, h2, l2);
+      check_d (h2, l2, h, l);
+      check_f (h, h2);
+      check_f (h2, h);
+    }
   return 0;
 }

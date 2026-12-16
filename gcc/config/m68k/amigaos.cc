@@ -241,6 +241,25 @@ amigaos_init_libfuncs (void)
   set_optab_libfunc (udiv_optab, DImode, "_d0a0@__udivdi3");
   set_optab_libfunc (smod_optab, DImode, "_d0a0@__moddi3");
   set_optab_libfunc (umod_optab, DImode, "_d0a0@__umoddi3");
+
+  /* The soft-float compares take floats in d0 and d1, and doubles in d0/d1
+     and a0/a1.  Without a function for > and >=, prepare_float_lib_cmp swaps
+     the operands and calls the function for < and <=.  */
+  set_optab_libfunc (eq_optab, SFmode, "_d0d1@__eqsf2");
+  set_optab_libfunc (ne_optab, SFmode, "_d0d1@__eqsf2");
+  set_optab_libfunc (lt_optab, SFmode, "_d0d1@__lesf2");
+  set_optab_libfunc (le_optab, SFmode, "_d0d1@__lesf2");
+  set_optab_libfunc (gt_optab, SFmode, NULL);
+  set_optab_libfunc (ge_optab, SFmode, NULL);
+  set_optab_libfunc (unord_optab, SFmode, "_d0d1@__unordsf2");
+
+  set_optab_libfunc (eq_optab, DFmode, "_d0a0@__eqdf2");
+  set_optab_libfunc (ne_optab, DFmode, "_d0a0@__eqdf2");
+  set_optab_libfunc (lt_optab, DFmode, "_d0a0@__ledf2");
+  set_optab_libfunc (le_optab, DFmode, "_d0a0@__ledf2");
+  set_optab_libfunc (gt_optab, DFmode, NULL);
+  set_optab_libfunc (ge_optab, DFmode, NULL);
+  set_optab_libfunc (unord_optab, DFmode, "_d0a0@__unorddf2");
 #endif
 }
 

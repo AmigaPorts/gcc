@@ -4,7 +4,8 @@
 LIB1ASMSRC = m68k/lb1amigaos.S
 LIB1ASMFUNCS = _amigaos_mulsi3 _amigaos_udivmodsi4 _amigaos_divmodsi4 \
 	_amigaos_muldi3 \
-	_amigaos_eqdf2 _amigaos_ledf2 _amigaos_eqsf2 _amigaos_lesf2
+	_amigaos_eqdf2 _amigaos_ledf2 _amigaos_unorddf2 \
+	_amigaos_eqsf2 _amigaos_lesf2 _amigaos_unordsf2
 
 # gcc calls the 64-bit helpers with their arguments in registers:
 # _d0a0@__divdi3 and so on.
@@ -14,7 +15,7 @@ _muldi3$(objext) _divdi3$(objext) _udivdi3$(objext) _moddi3$(objext) \
 LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	$(srcdir)/config/m68k/fptruncdfsf2.S \
 	$(srcdir)/config/m68k/fpfloatdidf.S \
-	xfpgnulib.c xfpgnulib__unordsf2.c xfpgnulib__unorddf2.c \
+	xfpgnulib.c \
 	xfpgnulib__floatunsidf.c xfpgnulib__floatsidf.c xfpgnulib__floatunsisf.c \
 	xfpgnulib__floatsisf.c xfpgnulib__extendsfdf2.c xfpgnulib__truncdfsf2.c \
 	xfpgnulib__fixdfsi.c xfpgnulib__fixsfsi.c \
@@ -26,14 +27,6 @@ LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	xfpgnulib__cmpxf2.c xfpgnulib__eqxf2.c xfpgnulib__nexf2.c \
 	xfpgnulib__ltxf2.c xfpgnulib__lexf2.c xfpgnulib__gtxf2.c \
 	xfpgnulib__gexf2.c xfpgnulib__pack.c xfpgnulib__unpack.c
-
-xfpgnulib__unordsf2.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __UNORDSF2' > xfpgnulib__unordsf2.c
-	cat $< >> xfpgnulib__unordsf2.c
-
-xfpgnulib__unorddf2.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __UNORDDF2' > xfpgnulib__unorddf2.c
-	cat $< >> xfpgnulib__unorddf2.c
 
 xfpgnulib__floatunsidf.c: $(srcdir)/config/m68k/fpgnulib.c
 	echo '#define __FLOATUNSIDF' > xfpgnulib__floatunsidf.c
