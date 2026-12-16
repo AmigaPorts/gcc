@@ -2,10 +2,14 @@
 # a C library may define them too, and comes first on the link line.  The
 # soft-float arithmetic is the C libraries'.
 LIB1ASMSRC = m68k/lb1amigaos.S
-LIB1ASMFUNCS = _mulsi3 _amigaos_udivmodsi _amigaos_divmodsi \
-	_amigaos_udivsi3 _amigaos_umodsi3 _amigaos_divsi3 _amigaos_modsi3 \
-	_amigaos_udivmodsi4 _amigaos_divmodsi4 \
+LIB1ASMFUNCS = _amigaos_mulsi3 _amigaos_udivmodsi4 _amigaos_divmodsi4 \
+	_amigaos_muldi3 \
 	_amigaos_eqdf2 _amigaos_ledf2 _amigaos_eqsf2 _amigaos_lesf2
+
+# gcc calls the 64-bit helpers with their arguments in registers:
+# _d0a0@__divdi3 and so on.
+_muldi3$(objext) _divdi3$(objext) _udivdi3$(objext) _moddi3$(objext) \
+	_umoddi3$(objext): INTERNAL_CFLAGS += -mregparm -mmangle-regparm
 
 LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	$(srcdir)/config/m68k/fptruncdfsf2.S \

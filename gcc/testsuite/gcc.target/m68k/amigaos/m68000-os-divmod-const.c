@@ -32,7 +32,7 @@ frac_carry (ULONG *frac)
   return carry;
 }
 
-/* { dg-final { scan-assembler-times "__amigaos_udivmodsi4" 2 } } */
-/* { dg-final { scan-assembler-times "__amigaos_divmodsi4" 1 } } */
+/* { dg-final { scan-assembler-times "@__udivmodsi4" 2 } } */
+/* { dg-final { scan-assembler-times "@__divmodsi4" 1 } } */
 /* { dg-final { scan-assembler-not "__u?divsi3" } } */
 /* { dg-final { scan-assembler-not "__u?modsi3" } } */

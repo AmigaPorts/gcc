@@ -108,6 +108,8 @@ struct m68k_args
   tree fntype; /* initial function type */
   bool incoming; /* the current function's own parameters, not a call */
   bool sas; /* assign registers as -msasregparm does */
+  bool integer_helper; /* a libcall whose arguments, without a type, are
+			  integers rather than pointers */
   /* For each hard register an argument starts in: the index of that
      argument and the mode m68k_function_arg gave it, or -1.  */
   int reg_arg[FIRST_PSEUDO_REGISTER];
@@ -245,6 +247,7 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   cum->regs_already_used = 0;
   cum->arg_num = 0;
   cum->sas = false;
+  cum->integer_helper = false;
   for (int i = 0; i < FIRST_PSEUDO_REGISTER; i++)
     cum->reg_arg[i] = -1;
 
@@ -351,6 +354,23 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
   DPRINTF((stderr, "9m68k_init_cumulative_args %p -> %d\r\n", cum, cum->num_of_regs));
 }
 
+/* Initialize *CUMP for a call that the compiler makes to the library
+   function LIBNAME.  A name with register arguments, as -mmangle-regparm
+   makes them, belongs to an integer helper that takes its arguments as a
+   regparm (2) function does.  All others take them on the stack.  */
+
+void
+m68k_init_cumulative_libcall_args (CUMULATIVE_ARGS *cump, const_rtx libname)
+{
+  m68k_init_cumulative_args (cump, NULL_TREE, NULL_TREE, false);
+  if (GET_CODE (libname) == SYMBOL_REF && strchr (XSTR (libname, 0), '@'))
+    {
+      struct m68k_args *cum = *cump ? &mycum : &othercum;
+      cum->num_of_regs = 2;
+      cum->integer_helper = true;
+    }
+}
+
 int
 m68k_function_arg_reg (unsigned regno)
 {
@@ -434,12 +454,13 @@ m68k_arg_regno (struct m68k_args * cum, machine_mode mode, const_tree type)
       /* FIXME: Two last conditions below are workarounds for bugs.  */
       else if (INTEGRAL_MODE_P (mode) && mode != CQImode && mode != CHImode)
 	{
-	  if (!type || POINTER_TYPE_P(type))
+	  if (type ? POINTER_TYPE_P (type) : !cum->integer_helper)
 	    regbegin = 8; /* Ax */
 	  else
 	    regbegin = 0; /* Dx */
 
-	  if (!sas_regparm && !cum->sas)
+	  /* The helpers take them the same way whatever the options.  */
+	  if (cum->integer_helper || (!sas_regparm && !cum->sas))
 	    altregbegin = 8 - regbegin;
 	  len = (GET_MODE_SIZE (mode) + (UNITS_PER_WORD - 1)) / UNITS_PER_WORD;
 	}

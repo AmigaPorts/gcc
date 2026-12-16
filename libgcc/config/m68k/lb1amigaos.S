@@ -31,25 +31,53 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
    __udivsi3 shifts a divisor of more than 16 bits right one bit at a time:
    twice as slow with a 31-bit one.  The price is size: the four division
    helpers are 272 bytes, lb1sf68.S's 236, and a program that only divides
-   links 80 bytes more.  __mulsi3 is lb1sf68.S's.
+   links 80 bytes more.
+
+   gcc calls @__mulsi3, @__divmodsi4 and @__udivmodsi4, which take their
+   arguments in d0 and d1, as SAS/C's helpers and utility.library do, and may
+   clobber d0, d1, a0 and a1.  The names follow -mmangle-regparm.
 
    Only AmigaOS uses this file, so that other m68k targets keep upstream's
-   code.  There every C library defines these helpers too, and its own must
-   win: they are weak here, for programs without one.
+   code.  There a C library can define these helpers too, and its own must
+   win: they are weak here.
 
-   The helpers reach the cores in other objects with absolute jsr and jmp,
-   not lb1sf68.S's PICCALL and PICJUMP: with -fbaserel and -resident those
-   make a 16-bit bra, which fails to link once the linker places the two
-   more than 32 KB apart.  */
+   The helpers reach those in other objects with absolute jsr and jmp, not
+   lb1sf68.S's PICCALL and PICJUMP: with -fbaserel and -resident those make
+   a 16-bit bra, which fails to link once the linker places the two more
+   than 32 KB apart.  */
 
 #include "lb1sf68.S"
 
-#ifdef L_amigaos_udivmodsi
+#ifdef L_amigaos_mulsi3
+/* d0 = X, d1 = Y -> d0 = X * Y.  */
+	.text
+	.globl	"@__mulsi3"
+	.weak	"@__mulsi3"
+"@__mulsi3":
+	movel	d2, a0
+	movel	d0, d2
+	muluw	d1, d2
+	movel	d2, a1		| low word of X * low word of Y
+	movel	d0, d2
+	swap	d2
+	muluw	d1, d2		| high word of X * low word of Y
+	swap	d1
+	muluw	d1, d0		| low word of X * high word of Y
+	addw	d2, d0
+	swap	d0
+	clrw	d0
+	addl	a1, d0
+	movel	a0, d2
+	rts
+#endif /* L_amigaos_mulsi3 */
+
+#ifdef L_amigaos_udivmodsi4
 /* d0 = N, d1 = D -> d0 = N / D, d1 = N % D, unsigned.  Clobbers a0 and a1
    only, besides d0 and d1.  */
 	.text
-	.globl	SYM (__udivmodsi_internal)
-SYM (__udivmodsi_internal):
+	.globl	"@__udivmodsi4"
+	.weak	"@__udivmodsi4"
+"@__udivmodsi4":
 	movel	d2, a0
 	movel	d1, d2
 	swap	d2
@@ -133,103 +161,48 @@ SYM (__udivmodsi_internal):
 	movel	sp@+, d3
 	movel	a0, d2
 	rts
-#endif /* L_amigaos_udivmodsi */
+#endif /* L_amigaos_udivmodsi4 */
 
-#ifdef L_amigaos_divmodsi
+#ifdef L_amigaos_divmodsi4
 /* d0 = N, d1 = D -> d0 = N / D, truncated, and d1 = N % D, with N's
    sign.  */
 	.text
-	.globl	SYM (__divmodsi_internal)
-SYM (__divmodsi_internal):
+	.globl	"@__divmodsi4"
+	.weak	"@__divmodsi4"
+"@__divmodsi4":
 	tstl	d0
 	jpl	2f
 	negl	d0
 	tstl	d1
 	jpl	1f
 	negl	d1
-	jsr	SYM (__udivmodsi_internal)
+	jsr	"@__udivmodsi4"
 	negl	d1
 	rts
-1:	jsr	SYM (__udivmodsi_internal)
+1:	jsr	"@__udivmodsi4"
 	negl	d0
 	negl	d1
 	rts
 2:	tstl	d1
 	jmi	3f
-	jmp	SYM (__udivmodsi_internal)
+	jmp	"@__udivmodsi4"
 3:	negl	d1
-	jsr	SYM (__udivmodsi_internal)
+	jsr	"@__udivmodsi4"
 	negl	d0
 	rts
-#endif /* L_amigaos_divmodsi */
-
-#ifdef L_amigaos_udivsi3
-	.text
-	FUNC (__udivsi3)
-	.globl	SYM (__udivsi3)
-	.weak	SYM (__udivsi3)
-SYM (__udivsi3):
-	moveml	sp@(4), d0/d1
-	jmp	SYM (__udivmodsi_internal)
-#endif /* L_amigaos_udivsi3 */
-
-#ifdef L_amigaos_umodsi3
-	.text
-	FUNC (__umodsi3)
-	.globl	SYM (__umodsi3)
-	.weak	SYM (__umodsi3)
-SYM (__umodsi3):
-	moveml	sp@(4), d0/d1
-	jsr	SYM (__udivmodsi_internal)
-	movel	d1, d0
-	rts
-#endif /* L_amigaos_umodsi3 */
-
-#ifdef L_amigaos_divsi3
-	.text
-	FUNC (__divsi3)
-	.globl	SYM (__divsi3)
-	.weak	SYM (__divsi3)
-SYM (__divsi3):
-	moveml	sp@(4), d0/d1
-	jmp	SYM (__divmodsi_internal)
-#endif /* L_amigaos_divsi3 */
-
-#ifdef L_amigaos_modsi3
-	.text
-	FUNC (__modsi3)
-	.globl	SYM (__modsi3)
-	.weak	SYM (__modsi3)
-SYM (__modsi3):
-	moveml	sp@(4), d0/d1
-	jsr	SYM (__divmodsi_internal)
-	movel	d1, d0
-	rts
-#endif /* L_amigaos_modsi3 */
-
-/* The quotient and the remainder of one division, for code that uses both:
-   gcc's divmod libcalls (TARGET_EXPAND_DIVMOD_LIBFUNC in amigaos.cc).  They
-   return the quotient in d0 and the remainder in d1, as a 64-bit value.  */
-
-#ifdef L_amigaos_udivmodsi4
-	.text
-	FUNC (__amigaos_udivmodsi4)
-	.globl	SYM (__amigaos_udivmodsi4)
-	.weak	SYM (__amigaos_udivmodsi4)
-SYM (__amigaos_udivmodsi4):
-	moveml	sp@(4), d0/d1
-	jmp	SYM (__udivmodsi_internal)
-#endif /* L_amigaos_udivmodsi4 */
-
-#ifdef L_amigaos_divmodsi4
-	.text
-	FUNC (__amigaos_divmodsi4)
-	.globl	SYM (__amigaos_divmodsi4)
-	.weak	SYM (__amigaos_divmodsi4)
-SYM (__amigaos_divmodsi4):
-	moveml	sp@(4), d0/d1
-	jmp	SYM (__divmodsi_internal)
 #endif /* L_amigaos_divmodsi4 */
+
+#ifdef L_amigaos_muldi3
+/* With the arguments on the stack, for drand48() and the others in
+   ixemul's prebuilt libc.a.  */
+	.text
+	FUNC (__muldi3)
+	.globl	SYM (__muldi3)
+	.weak	SYM (__muldi3)
+SYM (__muldi3):
+	moveml	sp@(4), d0/d1/a0/a1
+	jmp	"_d0a0@__muldi3"
+#endif /* L_amigaos_muldi3 */
 
 /* The soft-float compares, on the bits: lb1sf68.S's go through
    __cmpdf2_internal, in the object of its arithmetic.  IEEE numbers order
