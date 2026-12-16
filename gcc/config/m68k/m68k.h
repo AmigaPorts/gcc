@@ -584,6 +584,12 @@ extern int m68k_function_arg_reg(unsigned regno);
 #define INIT_CUMULATIVE_ARGS(CUM, FNTYPE, LIBNAME, INDIRECT, N_NAMED_ARGS) \
   (m68k_init_cumulative_args(&(CUM), (FNTYPE), (INDIRECT), false))
 
+/* The same for a call that the compiler makes to the library function
+   LIBNAME.  */
+extern void m68k_init_cumulative_libcall_args (CUMULATIVE_ARGS *, const_rtx);
+#define INIT_CUMULATIVE_LIBCALL_ARGS(CUM, MODE, LIBNAME) \
+  (m68k_init_cumulative_libcall_args (&(CUM), (LIBNAME)))
+
 /* The same for the current function's own incoming parameters.  */
 #undef INIT_CUMULATIVE_INCOMING_ARGS
 #define INIT_CUMULATIVE_INCOMING_ARGS(CUM, FNTYPE, LIBNAME) \

@@ -31,7 +31,7 @@ udivmod10 (unsigned long a, unsigned long *r)
   return a / 10;
 }
 
-/* { dg-final { scan-assembler-times "___amigaos_udivmodsi4" 1 } } */
-/* { dg-final { scan-assembler-times "___amigaos_divmodsi4" 1 } } */
-/* { dg-final { scan-assembler-not "___u?divsi3|___u?modsi3" } } */
+/* { dg-final { scan-assembler-times "@__udivmodsi4" 1 } } */
+/* { dg-final { scan-assembler-times "@__divmodsi4" 1 } } */
+/* { dg-final { scan-assembler-not "__u?divsi3|__u?modsi3" } } */
 /* { dg-final { scan-assembler-times "mulu\\.w" 4 } } */

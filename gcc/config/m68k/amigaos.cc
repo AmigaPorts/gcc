@@ -218,12 +218,29 @@ amigaos_init_libfuncs (void)
 {
   amigaos_floatdidf_rounded = -1;
 
-  /* One call for a / b and a % b, which the 68000 and 68010 otherwise
-     divide twice for.  From the 68020 on, divmodsi4 takes precedence.
-     The helpers are libgcc's, which the vasm target does not link.  */
+  /* The integer helpers take their arguments in registers, 32-bit ones in
+     d0 and d1 and 64-bit ones in d0/d1 and a0/a1.  They have the names
+     -mmangle-regparm gives such functions, so that they can't be confused
+     with the ones that take them on the stack, which C libraries and
+     assembly code define and call too.  They are libgcc's, which the vasm
+     target does not link.
+
+     The 68000 and 68010 have one 32-bit divide helper for a / b, a % b and
+     both at once.  From the 68020 on, divmodsi4 takes precedence.  */
 #ifndef TARGET_AMIGAOS_VASM
-  set_optab_libfunc (sdivmod_optab, SImode, "__amigaos_divmodsi4");
-  set_optab_libfunc (udivmod_optab, SImode, "__amigaos_udivmodsi4");
+  set_optab_libfunc (smul_optab, SImode, "@__mulsi3");
+  set_optab_libfunc (sdivmod_optab, SImode, "@__divmodsi4");
+  set_optab_libfunc (udivmod_optab, SImode, "@__udivmodsi4");
+  set_optab_libfunc (sdiv_optab, SImode, "@__divmodsi4");
+  set_optab_libfunc (udiv_optab, SImode, "@__udivmodsi4");
+  set_optab_libfunc (smod_optab, SImode, NULL);
+  set_optab_libfunc (umod_optab, SImode, NULL);
+
+  set_optab_libfunc (smul_optab, DImode, "_d0a0@__muldi3");
+  set_optab_libfunc (sdiv_optab, DImode, "_d0a0@__divdi3");
+  set_optab_libfunc (udiv_optab, DImode, "_d0a0@__udivdi3");
+  set_optab_libfunc (smod_optab, DImode, "_d0a0@__moddi3");
+  set_optab_libfunc (umod_optab, DImode, "_d0a0@__umoddi3");
 #endif
 }
 

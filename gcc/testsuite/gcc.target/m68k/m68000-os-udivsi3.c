@@ -20,5 +20,5 @@ split (struct tv *tv, ULONG t)
   tv->micro = t * 20000;
 }
 
-/* { dg-final { scan-assembler-not "__udivsi3" } } */
+/* { dg-final { scan-assembler-not "__udivsi3|__udivmodsi4" } } */
 /* { dg-final { scan-assembler-not "__mulsi3" } } */
