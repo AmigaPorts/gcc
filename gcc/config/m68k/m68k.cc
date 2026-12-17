@@ -8358,7 +8358,9 @@ m68k_sched_indexed_address_bypass_p (rtx_insn *pro, rtx_insn *con)
 /* We generate a two-instructions program at M_TRAMP :
 	movea.l &CHAIN_VALUE,%a0
 	jmp FNADDR
-   where %a0 is the static chain register of FNDECL.  */
+   where %a0 stands for the static chain register of FNDECL, which can also
+   be a data register.  It must be one that calls may change: a caller that
+   only has a pointer doesn't know that it leads to a trampoline.  */
 
 static void
 m68k_trampoline_init (rtx m_tramp, tree fndecl, rtx chain_value)
@@ -8367,10 +8369,17 @@ m68k_trampoline_init (rtx m_tramp, tree fndecl, rtx chain_value)
   rtx mem;
   int chain_regno = REGNO (targetm.calls.static_chain (fndecl, false));
 
-  gcc_assert (ADDRESS_REGNO_P (chain_regno));
+  gcc_assert (INT_REGNO_P (chain_regno));
+  if (!call_used_or_fixed_reg_p (chain_regno))
+    error_at (DECL_SOURCE_LOCATION (fndecl),
+	      "cannot take the address of nested function %qD, whose arguments "
+	      "take all of d0, d1, a0 and a1", fndecl);
 
+  /* movea.l #chain,An or move.l #chain,Dn.  */
   mem = adjust_address (m_tramp, HImode, 0);
-  emit_move_insn (mem, GEN_INT(0x207C + ((chain_regno-8) << 9)));
+  emit_move_insn (mem, GEN_INT ((ADDRESS_REGNO_P (chain_regno)
+				 ? 0x207C : 0x203C)
+				+ ((chain_regno & 7) << 9)));
   mem = adjust_address (m_tramp, SImode, 2);
   emit_move_insn (mem, chain_value);
 

@@ -1112,18 +1112,21 @@ m68k_handle_type_attribute (tree *node, tree name, tree args, int flags ATTRIBUT
 }
 
 /* TARGET_STATIC_CHAIN.  The static chain goes in the first of
-   STATIC_CHAIN_REGNUM, a0, a1, a2, a3 and a6 that no argument of the
-   function takes, as its type places them: __asm bindings with every
-   register they span, -mregparm registers and the struct value register.
-   A call through a trampoline places the arguments by the type alone, so
-   the chain must not move them.  */
+   STATIC_CHAIN_REGNUM, a0, a1, d1, d0, a2, a3 and a6 that is not fixed and
+   that no argument of the function takes, as its type places them: __asm
+   bindings with every register they span, -mregparm registers and the struct
+   value register.  A call through a trampoline places the arguments by the
+   type alone, so the chain must not move them.
+
+   a2, a3 and a6 are only for direct calls: see m68k_trampoline_init.  */
 
 rtx
 m68k_static_chain_rtx (const_tree fndecl_or_type,
 		       bool incoming ATTRIBUTE_UNUSED)
 {
   static const int candidates[] = {
-    STATIC_CHAIN_REGNUM, A0_REG, A1_REG, A0_REG + 2, A0_REG + 3, A0_REG + 6
+    STATIC_CHAIN_REGNUM, A0_REG, A1_REG, D0_REG + 1, D0_REG,
+    A0_REG + 2, A0_REG + 3, A0_REG + 6
   };
   const_tree fntype = DECL_P (fndecl_or_type) ? TREE_TYPE (fndecl_or_type)
 					     : fndecl_or_type;
@@ -1135,10 +1138,11 @@ m68k_static_chain_rtx (const_tree fndecl_or_type,
     m68k_place_next_arg (&cum, TREE_VALUE (arg));
 
   for (unsigned i = 0; i < ARRAY_SIZE (candidates); i++)
-    if (!(cum.regs_already_used & (1 << candidates[i])))
+    if (!(cum.regs_already_used & (1 << candidates[i]))
+	&& !fixed_regs[candidates[i]])
       return gen_rtx_REG (Pmode, candidates[i]);
 
-  error ("no address register is free for the static chain");
+  error ("no register is free for the static chain");
   return gen_rtx_REG (Pmode, STATIC_CHAIN_REGNUM);
 }
 
