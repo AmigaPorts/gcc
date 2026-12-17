@@ -1,5 +1,5 @@
-/* The 68000's 32-bit multiply and divide helpers, and the soft-float
-   compares, for AmigaOS.
+/* The 68000's 32-bit multiply and divide helpers, the 64-bit ones, and the
+   soft-float compares, for AmigaOS.
    Copyright (C) 2026 Free Software Foundation, Inc.
 
 This file is part of GCC.
@@ -268,6 +268,308 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 	moveml	sp@+, d2-d5
 	rts
 #endif /* L_muldi3 */
+
+/* The 64-bit divides.  They all use __amigaos_udivmoddi4, which returns the
+   quotient in d0/d1 and the remainder in a0/a1.  It is also _d0a0@__udivdi3,
+   whose callers ignore the remainder.  It computes 16 bits of the quotient at
+   a time: the 68060 has no divu.l for a 64-bit dividend.  */
+
+#ifdef L_udivdi3
+/* d0:d1 = N, a0:a1 = D -> d0:d1 = N / D, a0:a1 = N % D, unsigned.  */
+	.text
+	.globl	"_d0a0@__udivdi3"
+	.weak	"_d0a0@__udivdi3"
+	.globl	SYM (__amigaos_udivmoddi4)
+	.weak	SYM (__amigaos_udivmoddi4)
+"_d0a0@__udivdi3":
+SYM (__amigaos_udivmoddi4):
+	movel	d2, sp@-
+	movel	d3, sp@-
+	movel	a1, d3
+	movel	a0, d2
+	jne	5f
+	swap	d3
+	tstw	d3
+	jne	3f
+	swap	d3
+
+/* D < 2^16: one divu for each word of N, from the highest that is not 0.
+   d2 = remainder : quotient.  */
+	movel	d0, d2
+	jeq	2f
+	clrw	d2
+	swap	d2
+	jeq	1f
+	divu	d3, d2
+	swap	d0
+	movew	d2, d0
+	swap	d0
+1:	movew	d0, d2
+	divu	d3, d2
+	movew	d2, d0
+2:	swap	d1
+	movew	d1, d2
+	divu	d3, d2
+	movew	d2, d1
+	swap	d1
+	movew	d1, d2
+	divu	d3, d2
+	movew	d2, d1
+	clrw	d2
+	swap	d2
+	movel	d2, a1
+	movel	sp@+, d3
+	movel	sp@+, d2
+	rts
+
+/* 2^16 <= D < 2^32.  Shift D and N left by s until D's top bit is set.  Then
+   the remainder, R, starts as the top 32 bits of N << s, which has 80 bits,
+   and each of its other three words gives a word of the quotient.  If the
+   high long of N is less than D, the first one is 0.  */
+3:	swap	d3
+	moveml	d4-d7, sp@-
+	movel	d3, d2
+	jbsr	30f		| d2 = D << s, d7 = s
+	movel	d2, d3
+	swap	d3
+	movel	d0, d6
+	moveq	IMM (-1), d5	| d0:d1 = the low 64 bits of N << s
+	lsll	d7, d5
+	roll	d7, d1
+	movel	d1, d4
+	andl	d5, d1
+	eorl	d1, d4
+	lsll	d7, d0
+	orl	d4, d0
+	cmpl	a1, d6
+	jcs	4f
+	moveq	IMM (16), d4
+	subw	d7, d4
+	lsrl	d4, d6		| R, its top 32 bits
+	movel	d1, a1
+	movew	d0, d1
+	movel	d6, d0
+	jbsr	20f
+	movel	a1, d1
+	moveq	IMM (0), d4
+	movew	d5, d4
+	movel	d4, a0		| the high long of the quotient
+4:	jbsr	10f
+	lsrl	d7, d0
+	movel	d0, a1
+	movel	a0, d0
+	subal	a0, a0
+	moveml	sp@+, d4-d7
+	movel	sp@+, d3
+	movel	sp@+, d2
+	rts
+
+/* D >= 2^32, so the quotient fits in 32 bits.  Shift D left by s until its
+   top bit is set.  (N / 2) / (the high long of D << s), shifted right by
+   31 - s, is the quotient or one too large.  Subtract 1, and add it again if
+   the remainder is not less than D.  */
+5:	cmpl	d2, d0
+	jcs	8f
+	moveml	d4-d7, sp@-
+	moveml	d0/d1/a0/a1, sp@-
+	jbsr	30f
+	moveq	IMM (-1), d5	| d2 = the high long of D << s
+	lsll	d7, d5
+	notl	d5
+	roll	d7, d3
+	andl	d5, d3
+	orl	d3, d2
+	movel	d2, d3
+	swap	d3
+	lsrl	IMM (1), d0
+	roxrl	IMM (1), d1
+	jbsr	10f
+	moveq	IMM (31), d4
+	subw	d7, d4
+	lsrl	d4, d1
+	jeq	6f
+	subql	IMM (1), d1
+6:	movel	d1, d7
+	moveq	IMM (0), d0
+	jsr	"_d0a0@__muldi3"
+	moveml	sp@+, d4/d5/a0/a1
+	subl	d1, d5		| d4:d5 = the remainder
+	subxl	d0, d4
+	movel	d5, d1
+	movel	d4, d0
+	movel	a1, d2
+	movel	a0, d3
+	subl	d2, d1
+	subxl	d3, d0
+	jcs	7f
+	addql	IMM (1), d7
+	movel	d0, d4
+	movel	d1, d5
+7:	movel	d4, a0
+	movel	d5, a1
+	moveq	IMM (0), d0
+	movel	d7, d1
+	moveml	sp@+, d4-d7
+	movel	sp@+, d3
+	movel	sp@+, d2
+	rts
+
+/* N's high long is less than D's: the quotient is 0.  */
+8:	movel	d0, a0
+	movel	d1, a1
+	moveq	IMM (0), d0
+	moveq	IMM (0), d1
+	movel	sp@+, d3
+	movel	sp@+, d2
+	rts
+
+/* d0:d1 = N, d2 = D, which is greater than d0 and has its top bit set, and
+   d3 = D with its words swapped -> d1 = N / D, d0 = N % D.  */
+10:	swap	d1
+	jbsr	20f
+	movew	d5, d1
+	swap	d1
+	jbsr	20f
+	movew	d5, d1
+	rts
+
+/* One word of the quotient: d0 = R, less than D, and the low word of d1 = the
+   next word of N -> the low word of d5 = (R : word) / D, d0 = the remainder.
+   R / (the high word of D) is at most two too large.  The remainder is
+   computed modulo 2^32; while it is negative, the quotient is too large.  */
+20:	movel	d0, d4
+	divu	d3, d4
+	jvs	23f
+	movew	d4, d5
+	movew	d1, d4
+	movew	d5, d6
+	mulu	d2, d6
+	subl	d6, d4
+	jcc	22f
+21:	subqw	IMM (1), d5
+	addl	d2, d4
+	jcc	21b
+22:	movel	d4, d0
+	rts
+/* The high words of R and D are the same, and the estimate is 0xffff, with
+   the remainder D - ((D - R) << 16) + word.  */
+23:	movel	d2, d4
+	movel	d2, d6
+	subl	d0, d6
+	swap	d6
+	moveq	IMM (0), d0
+	movew	d1, d0
+	moveq	IMM (-1), d5
+	subl	d6, d4
+	jcs	24f
+	addl	d4, d0
+	rts
+24:	addl	d0, d4
+	jcc	21b
+	movel	d4, d0
+	rts
+
+/* Shift d2, not 0, left until its top bit is set.  d7 = by how many bits.  */
+30:
+#ifdef __mc68020__
+	bfffo	d2{IMM (0):IMM (32)}, d7
+	lsll	d7, d2
+#else
+	moveq	IMM (0), d7
+	cmpl	IMM (0x00010000), d2
+	jcc	31f
+	swap	d2
+	moveq	IMM (16), d7
+31:	cmpl	IMM (0x01000000), d2
+	jcc	32f
+	lsll	IMM (8), d2
+	addqw	IMM (8), d7
+32:	cmpl	IMM (0x10000000), d2
+	jcc	33f
+	lsll	IMM (4), d2
+	addqw	IMM (4), d7
+33:	cmpl	IMM (0x40000000), d2
+	jcc	34f
+	lsll	IMM (2), d2
+	addqw	IMM (2), d7
+34:	tstl	d2
+	jmi	35f
+	addl	d2, d2
+	addqw	IMM (1), d7
+35:
+#endif
+	rts
+#endif /* L_udivdi3 */
+
+#ifdef L_umoddi3
+	.text
+	.globl	"_d0a0@__umoddi3"
+	.weak	"_d0a0@__umoddi3"
+"_d0a0@__umoddi3":
+	jsr	SYM (__amigaos_udivmoddi4)
+	movel	a0, d0
+	movel	a1, d1
+	rts
+#endif /* L_umoddi3 */
+
+/* D = |D|, in a0:a1.  */
+	.macro	abs_divisor
+	cmpw	IMM (0), a0
+	jpl	2f
+	exg	d0, a0
+	exg	d1, a1
+	negl	d1
+	negxl	d0
+	exg	d0, a0
+	exg	d1, a1
+2:
+	.endm
+
+#ifdef L_divdi3
+/* Truncated.  */
+	.text
+	.globl	"_d0a0@__divdi3"
+	.weak	"_d0a0@__divdi3"
+"_d0a0@__divdi3":
+	movel	d2, sp@-
+	movel	a0, d2
+	eorl	d0, d2		| the sign of the quotient
+	tstl	d0
+	jpl	1f
+	negl	d1
+	negxl	d0
+1:	abs_divisor
+	jsr	SYM (__amigaos_udivmoddi4)
+	tstl	d2
+	jpl	3f
+	negl	d1
+	negxl	d0
+3:	movel	sp@+, d2
+	rts
+#endif /* L_divdi3 */
+
+#ifdef L_moddi3
+/* With N's sign.  */
+	.text
+	.globl	"_d0a0@__moddi3"
+	.weak	"_d0a0@__moddi3"
+"_d0a0@__moddi3":
+	movel	d2, sp@-
+	movel	d0, d2
+	jpl	1f
+	negl	d1
+	negxl	d0
+1:	abs_divisor
+	jsr	SYM (__amigaos_udivmoddi4)
+	movel	a0, d0
+	movel	a1, d1
+	tstl	d2
+	jpl	3f
+	negl	d1
+	negxl	d0
+3:	movel	sp@+, d2
+	rts
+#endif /* L_moddi3 */
 
 #ifdef L_amigaos_muldi3
 /* With the arguments on the stack, for drand48() and the others in

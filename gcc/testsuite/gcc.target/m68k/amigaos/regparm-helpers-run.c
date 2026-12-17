@@ -123,6 +123,11 @@ main (void)
 	check64 (edge[i], (u64) edge[j] << 32 | edge[(i * 5 + j) % n]);
       }
 
+  /* The high words of the dividend and the divisor are the same, and the
+     estimate of the quotient, 0xffff, is one too large or right.  */
+  check64 (0x80007ffe00000000, 0x8000ffff);
+  check64 (0x80007ffe00050000, 0x8000ffff);
+
   for (int i = 0; i < 300; i++)
     {
       u32 v[4];
