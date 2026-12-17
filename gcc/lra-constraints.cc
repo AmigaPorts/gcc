@@ -6899,6 +6899,8 @@ spill_hard_reg_in_range (int regno, enum reg_class rclass, rtx_insn *from, rtx_i
   HARD_REG_SET ignore;
 
   lra_assert (from != NULL && to != NULL);
+  if (!lra_split_range_end_ok_p (to))
+    return false;
   ignore = lra_no_alloc_regs;
   EXECUTE_IF_SET_IN_BITMAP (&lra_reg_info[regno].insn_bitmap, 0, uid, bi)
     {
