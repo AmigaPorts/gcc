@@ -29,9 +29,8 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
    __umodsi3 divides, multiplies and subtracts: 2 to 2.6 times as slow.
    And their time doesn't grow with the divisor's width, where lb1sf68.S's
    __udivsi3 shifts a divisor of more than 16 bits right one bit at a time:
-   twice as slow with a 31-bit one.  The price is size: the four division
-   helpers are 272 bytes, lb1sf68.S's 236, and a program that only divides
-   links 80 bytes more.
+   twice as slow with a 31-bit one.  The two are 216 bytes, lb1sf68.S's four
+   236, but a program that uses only / links up to 76 bytes more.
 
    gcc calls @__mulsi3, @__divmodsi4 and @__udivmodsi4, which take their
    arguments in d0 and d1, as SAS/C's helpers and utility.library do, and may
