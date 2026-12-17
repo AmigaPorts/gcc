@@ -1727,11 +1727,15 @@ lra_assign (bool &fails_p)
   bitmap_initialize (&all_spilled_pseudos, &reg_obstack);
   create_live_range_start_chains ();
   setup_live_pseudos_and_spill_after_risky_transforms (&all_spilled_pseudos);
-  if (! lra_hard_reg_split_p && ! lra_asm_error_p && flag_checking)
+  if (! lra_hard_reg_split_p && ! lra_reload_split_p && ! lra_asm_error_p
+      && flag_checking)
     /* Check correctness of allocation but only when there are no hard reg
        splits and asm errors as in the case of errors explicit insns involving
        hard regs are added or the asm is removed and this can result in
-       incorrect allocation.  */
+       incorrect allocation.  After a split around a reload, the previous
+       assignment in this constraint round has reset the used alternatives
+       of insns, so conflicts can come from early clobbers of alternatives
+       that the insns don't use.  */
     for (i = FIRST_PSEUDO_REGISTER; i < max_regno; i++)
       if (lra_reg_info[i].nrefs != 0
 	  && reg_renumber[i] >= 0
