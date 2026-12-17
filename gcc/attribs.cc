@@ -1854,9 +1854,24 @@ void
 copy_attributes_to_builtin (tree decl)
 {
   tree b = builtin_decl_explicit (DECL_FUNCTION_CODE (decl));
-  if (b)
-    duplicate_one_attribute (&DECL_ATTRIBUTES (b),
-			     DECL_ATTRIBUTES (decl), "omp declare simd");
+  if (!b)
+    return;
+  duplicate_one_attribute (&DECL_ATTRIBUTES (b),
+			   DECL_ATTRIBUTES (decl), "omp declare simd");
+
+  /* The calls that the compiler generates itself need the same calling
+     convention as those in the source, and the name that goes with it.  */
+  tree attrs
+    = affects_type_identity_attributes (TYPE_ATTRIBUTES (TREE_TYPE (decl)));
+  if (attrs
+      && !attribute_list_contained (TYPE_ATTRIBUTES (TREE_TYPE (b)), attrs))
+    {
+      TREE_TYPE (b) = TREE_TYPE (decl);
+      tree name = DECL_ASSEMBLER_NAME (b);
+      SET_DECL_ASSEMBLER_NAME (b, targetm.mangle_decl_assembler_name (b,
+								      name));
+      SET_DECL_RTL (b, NULL);
+    }
 }
 
 #if TARGET_DLLIMPORT_DECL_ATTRIBUTES

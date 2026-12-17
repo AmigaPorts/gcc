@@ -231,6 +231,26 @@ bool m68k_is_ok_for_sibcall(tree decl, tree exp)
 
 /* Argument-passing support functions.  */
 
+/* Return N if ATTRS contains regparm (N), otherwise 0.  */
+
+static int
+m68k_regparm_attribute (tree attrs)
+{
+  tree attr = lookup_attribute ("regparm", attrs);
+  return attr ? TREE_INT_CST_LOW (TREE_VALUE (TREE_VALUE (attr))) : 0;
+}
+
+/* Return true if FNTYPE has an explicit regparm (N) attribute or an
+   explicit register for a parameter.  */
+
+bool
+m68k_explicit_regs_p (const_tree fntype)
+{
+  return (fntype
+	  && (m68k_regparm_attribute (TYPE_ATTRIBUTES (fntype)) > 0
+	      || lookup_attribute ("asmregs", TYPE_ATTRIBUTES (fntype))));
+}
+
 /* Set CUM up for the arguments of a call through FNTYPE, null for a
    libcall: how many registers they may take, and the structure-return
    register as already used.  */
@@ -255,8 +275,12 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   tree attrs = TYPE_ATTRIBUTES (fntype);
   if (attrs)
     {
+      int no = m68k_regparm_attribute (attrs);
+
+      /* Only built-in functions have "fn spec"; see
+	 m68k_init_cumulative_args.  */
       if (lookup_attribute ("stkparm", attrs)
-	  || lookup_attribute ("fn spec", attrs))
+	  || (no <= 0 && lookup_attribute ("fn spec", attrs)))
 	cum->num_of_regs = 0;
       else
 	{
@@ -264,16 +288,11 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 	     set above.  regparm (0) and unrelated attributes keep it,
 	     so with -mregparm=0 they use the stack like a plain prototype.
 	     Other targets retain their existing attributed-type ABI.  */
-	  tree ratree = lookup_attribute ("regparm", attrs);
 #ifndef TARGET_AMIGAOS
 	  cum->num_of_regs = regparm != 0 ? regparm : M68K_DEFAULT_REGPARM;
 #endif
-	  if (ratree)
-	    {
-	      int no = TREE_INT_CST_LOW (TREE_VALUE (TREE_VALUE (ratree)));
-	      if (no > 0)
-		cum->num_of_regs = no < M68K_MAX_REGPARM ? no : M68K_MAX_REGPARM;
-	    }
+	  if (no > 0)
+	    cum->num_of_regs = no < M68K_MAX_REGPARM ? no : M68K_MAX_REGPARM;
 	}
     }
 
@@ -318,17 +337,9 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
   if (decl && (!fntype || !prototype_p (fntype)))
     fntype = TREE_TYPE(decl);
 
-  /* SBF: see expr.c:init_block_clear_fn
-     memset uses the stack!
-        DECL_EXTERNAL (fn) = 1;
-        TREE_PUBLIC (fn) = 1;
-  */
-    if (decl && DECL_EXTERNAL(decl) && TREE_PUBLIC(decl)
-        && DECL_NAME(decl) && IDENTIFIER_POINTER (DECL_NAME (decl))
-        && 0 == strcmp("memset", IDENTIFIER_POINTER (DECL_NAME (decl))))
-      fntype = 0;
-
-  if (decl && fndecl_built_in_p(decl))
+  /* -mregparm doesn't apply to built-in functions: the C libraries expect
+     their arguments on the stack.  */
+  if (decl && fndecl_built_in_p (decl) && !m68k_explicit_regs_p (fntype))
     fntype = NULL;
 
   m68k_init_arg_regs (cum, fntype);

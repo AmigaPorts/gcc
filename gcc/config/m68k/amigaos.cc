@@ -166,8 +166,8 @@ amigaos_assemble_visibility (tree decl, int vis ATTRIBUTE_UNUSED)
    caller that disagrees with the definition fails to link instead of
    passing arguments where the callee does not look.  SAS/C names a
    __regargs function @foo; any other assignment becomes _<regs>@foo, such
-   as _d0a0d1@foo.  Calls to builtins use the stack whatever the options,
-   so a builtin keeps its name.  */
+   as _d0a0d1@foo.  -mregparm doesn't apply to built-in functions, so they
+   keep their names, except when declared with an explicit regparm.  */
 
 tree
 amigaos_mangle_decl_assembler_name (tree decl, tree id)
@@ -176,7 +176,8 @@ amigaos_mangle_decl_assembler_name (tree decl, tree id)
   char *regs;
 
   if (!flag_mangle_regparm || TREE_CODE (decl) != FUNCTION_DECL
-      || fndecl_built_in_p (decl))
+      || (fndecl_built_in_p (decl)
+	  && !m68k_explicit_regs_p (TREE_TYPE (decl))))
     return id;
   regs = m68k_fntype_arg_regs (TREE_TYPE (decl), &sas);
   if (!regs)
