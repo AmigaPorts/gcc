@@ -92,8 +92,7 @@ main (void)
       check64 (-1, d);
     }
 
-  /* Each correction of a quotient digit in libgcc2.c's __udivmoddi4 that can
-     happen, as found by a search.  */
+  /* The estimate of a quotient digit needs a correction.  */
   static const u64 corrections[][2] = {
     { 0x0000ffff0000ffff, 0x288b7 },
     { 0x000d5b7415ccdf72, 0x10003f },
@@ -111,6 +110,7 @@ main (void)
     { 0xffffffffffffffff, 0x40007fffdb01 },
     { 0x1421c514115ec65d, 0x10001fffe },
     { 0x11c046ffead001b6, 0x4000ffffb39b11 },
+    { 0x80007ffe00050000, 0x8000ffff },
     { 0x8000000000000000, 0x8000000000000000 },
     { 0x8000000000000000, 0x8000000000000001 }
   };
