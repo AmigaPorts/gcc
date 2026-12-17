@@ -1028,7 +1028,12 @@ eliminate_regs_in_insn (rtx_insn *insn, bool replace_p, bool first_p,
 		  rtx new_pat = gen_rtx_SET (SET_DEST (old_set), new_src);
 
 		  if (! validate_change (insn, &PATTERN (insn), new_pat, 0))
-		    SET_SRC (old_set) = new_src;
+		    {
+		      SET_SRC (old_set) = new_src;
+		      /* The INSN_CODE of a PLUS doesn't fit a plain REG.  */
+		      if (GET_CODE (new_src) != PLUS)
+			INSN_CODE (insn) = -1;
+		    }
 		}
 	      lra_update_insn_recog_data (insn);
 	      /* This can't have an effect on elimination offsets, so skip
