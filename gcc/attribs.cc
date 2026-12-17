@@ -1847,6 +1847,21 @@ duplicate_one_attribute (tree *attrs, tree attr, const char *name)
     }
 }
 
+/* Return true if function type FNTYPE or the type of one of its parameters
+   has an attribute that affects type identity, such as a calling
+   convention.  */
+
+static bool
+fntype_identity_attributes_p (const_tree fntype)
+{
+  if (affects_type_identity_attributes (TYPE_ATTRIBUTES (fntype)))
+    return true;
+  for (const_tree arg = TYPE_ARG_TYPES (fntype); arg; arg = TREE_CHAIN (arg))
+    if (affects_type_identity_attributes (TYPE_ATTRIBUTES (TREE_VALUE (arg))))
+      return true;
+  return false;
+}
+
 /* Duplicate all attributes from user DECL to the corresponding
    builtin that should be propagated.  */
 
@@ -1861,10 +1876,8 @@ copy_attributes_to_builtin (tree decl)
 
   /* The calls that the compiler generates itself need the same calling
      convention as those in the source, and the name that goes with it.  */
-  tree attrs
-    = affects_type_identity_attributes (TYPE_ATTRIBUTES (TREE_TYPE (decl)));
-  if (attrs
-      && !attribute_list_contained (TYPE_ATTRIBUTES (TREE_TYPE (b)), attrs))
+  if (fntype_identity_attributes_p (TREE_TYPE (decl))
+      && !fntype_identity_attributes_p (TREE_TYPE (b)))
     {
       TREE_TYPE (b) = TREE_TYPE (decl);
       tree name = DECL_ASSEMBLER_NAME (b);
