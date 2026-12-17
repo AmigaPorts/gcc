@@ -189,6 +189,8 @@ static void m68k_override_options_after_change (void);
 static void m68k_optimization_defaults (void);
 static rtx find_addr_reg (rtx);
 static const char *singlemove_string (rtx *);
+static bool m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT,
+				      HOST_WIDE_INT, const_tree);
 static void m68k_output_mi_thunk (FILE *, tree, HOST_WIDE_INT,
 					  HOST_WIDE_INT, tree);
 static rtx m68k_struct_value_rtx (tree, int);
@@ -282,7 +284,7 @@ m68k_preferred_doloop_mode (machine_mode mode);
 #undef TARGET_ASM_OUTPUT_MI_THUNK
 #define TARGET_ASM_OUTPUT_MI_THUNK m68k_output_mi_thunk
 #undef TARGET_ASM_CAN_OUTPUT_MI_THUNK
-#define TARGET_ASM_CAN_OUTPUT_MI_THUNK hook_bool_const_tree_hwi_hwi_const_tree_true
+#define TARGET_ASM_CAN_OUTPUT_MI_THUNK m68k_can_output_mi_thunk
 
 #undef TARGET_ASM_FILE_START_APP_OFF
 #define TARGET_ASM_FILE_START_APP_OFF true
@@ -6633,6 +6635,24 @@ output_sibcall (rtx x)
     return m68k_symbolic_jump;
   else
     return "jmp %a0";
+}
+
+/* Implement TARGET_ASM_CAN_OUTPUT_MI_THUNK.  m68k_output_mi_thunk adjusts
+   "this" on the stack, and changes d0 and the static chain register.  So the
+   middle end makes the thunk, as any other function, if "this" is in a
+   register, or if the function is a saveallregs one: the thunk has to be one
+   too.  It does so on AmigaOS also if the thunk can't branch to the
+   function, as with -fbaserel on the 68000: there are no GOT entries.  */
+
+static bool
+m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT, HOST_WIDE_INT,
+			  const_tree function)
+{
+  const_tree fntype = TREE_TYPE (function);
+  rtx target = XEXP (DECL_RTL (const_cast<tree> (function)), 0);
+  return (!m68k_fntype_regparm_p (fntype)
+	  && !lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype))
+	  && (!TARGET_AMIGA || sibcall_operand (target, VOIDmode)));
 }
 
 static void
