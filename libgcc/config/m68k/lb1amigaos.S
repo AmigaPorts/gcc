@@ -48,11 +48,21 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include "lb1sf68.S"
 
 #ifdef L_amigaos_mulsi3
-/* d0 = X, d1 = Y -> d0 = X * Y.  */
+/* d0 = X, d1 = Y -> d0 = X * Y.  If both are less than 2^16, one multiply is
+   enough.  */
 	.text
 	.globl	"@__mulsi3"
 	.weak	"@__mulsi3"
 "@__mulsi3":
+	movel	d0, a0
+	orl	d1, d0
+	swap	d0
+	tstw	d0
+	jne	1f
+	movel	a0, d0
+	muluw	d1, d0
+	rts
+1:	movel	a0, d0
 	movel	d2, a0
 	movel	d0, d2
 	muluw	d1, d2
@@ -190,6 +200,74 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 	negl	d0
 	rts
 #endif /* L_amigaos_divmodsi4 */
+
+#ifdef L_muldi3
+/* d0:d1 = X, a0:a1 = Y -> d0:d1 = X * Y.  At -Os, gcc also calls this for the
+   64-bit product of two 32-bit numbers, so it skips a high word that is 0.
+   The 68060 has no 64-bit mulu.l, and neither does -m68020-60 code.  */
+
+/* A += B * C, modulo 2^32.  Changes T, and U on the 68000.  */
+	.macro	addmul a, b, c, t, u
+#ifdef __mc68020__
+	movel	\b, \t
+	mulul	\c, \t
+#else
+	movel	\b, \t
+	swap	\t
+	muluw	\c, \t
+	movel	\c, \u
+	swap	\u
+	muluw	\b, \u
+	addw	\u, \t
+	swap	\t
+	clrw	\t
+	addl	\t, \a
+	movel	\b, \t
+	muluw	\c, \t
+#endif
+	addl	\t, \a
+	.endm
+
+	.text
+	.globl	"_d0a0@__muldi3"
+	.weak	"_d0a0@__muldi3"
+"_d0a0@__muldi3":
+	moveml	d2-d5, sp@-
+	movel	a1, d2
+	moveq	IMM (0), d5	| the sum of the cross products
+	tstl	d0
+	jeq	1f
+	addmul	d5, d0, d2, d3, d4
+1:	movel	a0, d0
+	jeq	2f
+	addmul	d5, d0, d1, d3, d4
+/* d0:d3 = the product of the low words, d1 and d2.  */
+2:	movel	d1, d3
+	muluw	d2, d3
+	movel	d1, d0
+	swap	d0
+	movel	d2, d4
+	swap	d4
+	muluw	d4, d0
+	muluw	d1, d4
+	swap	d3
+	addw	d4, d3
+	clrw	d4
+	swap	d4
+	addxl	d4, d0
+	movel	d1, d4
+	swap	d4
+	muluw	d2, d4
+	addw	d4, d3
+	clrw	d4
+	swap	d4
+	addxl	d4, d0
+	swap	d3
+	addl	d5, d0
+	movel	d3, d1
+	moveml	sp@+, d2-d5
+	rts
+#endif /* L_muldi3 */
 
 #ifdef L_amigaos_muldi3
 /* With the arguments on the stack, for drand48() and the others in
