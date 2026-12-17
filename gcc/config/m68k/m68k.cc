@@ -2157,11 +2157,12 @@ m68k_expand_epilogue (bool sibcall_p)
       && !restore_from_sp
       && (current_frame.reg_mask || current_frame.fpu_mask))
     {
-      if (sibcall_p)
+      if (sibcall_p || (current_frame.reg_mask & (1 << (A1_REG - D0_REG))))
 	{
-	  /* Before a sibcall a1 may hold the call target or an argument,
-	     so walk the stack pointer down to the save area without a
-	     scratch register, on every CPU.  */
+	  /* Before a sibcall a1 may hold the call target or an argument, and
+	     a function that saves a1 restores it before the FP registers, so
+	     walk the stack pointer down to the save area without a scratch
+	     register, on every CPU.  */
 	  emit_move_insn (stack_pointer_rtx, frame_pointer_rtx);
 	  emit_insn (gen_blockage ());
 	  emit_insn (gen_addsi3 (stack_pointer_rtx, stack_pointer_rtx,
