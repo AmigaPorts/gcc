@@ -246,9 +246,14 @@ m68k_regparm_attribute (tree attrs)
 bool
 m68k_explicit_regs_p (const_tree fntype)
 {
-  return (fntype
-	  && (m68k_regparm_attribute (TYPE_ATTRIBUTES (fntype)) > 0
-	      || lookup_attribute ("asmregs", TYPE_ATTRIBUTES (fntype))));
+  if (!fntype)
+    return false;
+  if (m68k_regparm_attribute (TYPE_ATTRIBUTES (fntype)) > 0)
+    return true;
+  for (const_tree arg = TYPE_ARG_TYPES (fntype); arg; arg = TREE_CHAIN (arg))
+    if (lookup_attribute ("asmreg", TYPE_ATTRIBUTES (TREE_VALUE (arg))))
+      return true;
+  return false;
 }
 
 /* Set CUM up for the arguments of a call through FNTYPE, null for a
