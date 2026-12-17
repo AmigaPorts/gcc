@@ -1231,8 +1231,13 @@ insert_expr_in_table (rtx x, machine_mode mode, rtx_insn *insn,
       gcc_assert (max_distance >= 0);
       cur_expr->max_distance = max_distance;
     }
-  else
-    gcc_assert (cur_expr->max_distance == max_distance);
+  else if (max_distance != 0
+	   && (cur_expr->max_distance == 0
+	       || max_distance < cur_expr->max_distance))
+    /* expr_equiv_p ignores the operand order of commutative operations, but
+       their cost, and so the distance, can depend on it.  Use the shorter
+       distance; 0 is unlimited.  */
+    cur_expr->max_distance = max_distance;
 
   /* Now record the occurrence(s).  */
   if (antic_p)
