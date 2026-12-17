@@ -224,6 +224,8 @@ extern void m68k_function_arg_advance (cumulative_args_t,
 				       const function_arg_info &);
 extern rtx m68k_function_arg (cumulative_args_t, const function_arg_info &);
 extern rtx m68k_static_chain_rtx (const_tree, bool);
+static const predefined_function_abi &m68k_fntype_abi (const_tree);
+static const predefined_function_abi &m68k_insn_callee_abi (const rtx_insn *);
 static bool m68k_cannot_force_const_mem (machine_mode mode, rtx x);
 static bool m68k_output_addr_const_extra (FILE *, rtx);
 static void m68k_init_sync_libfuncs (void) ATTRIBUTE_UNUSED;
@@ -406,6 +408,12 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
 
 #undef TARGET_STATIC_CHAIN
 #define TARGET_STATIC_CHAIN m68k_static_chain_rtx
+
+#undef TARGET_FNTYPE_ABI
+#define TARGET_FNTYPE_ABI m68k_fntype_abi
+
+#undef TARGET_INSN_CALLEE_ABI
+#define TARGET_INSN_CALLEE_ABI m68k_insn_callee_abi
 
 #undef TARGET_LEGITIMATE_CONSTANT_P
 #define TARGET_LEGITIMATE_CONSTANT_P m68k_legitimate_constant_p
@@ -2401,13 +2409,71 @@ m68k_legitimize_call_address (rtx x)
   return replace_equiv_address (x, force_reg (Pmode, XEXP (x, 0)));
 }
 
-/* Likewise for sibling calls.  */
+/* Implement TARGET_FNTYPE_ABI.  A call to a saveallregs function clobbers
+   only the registers of the return value, fp0, fp1 and the fixed registers,
+   global register variables included.
+
+   The caller doesn't know the options that the function was compiled with:
+   without an FPU, it doesn't save fp0 and fp1, and with
+   -mfp-ret-also-in-d0, a value in fp0 is in d0 and d1 as well.
+
+   This must not depend on aggregate_value_p, which calls it, so a value that
+   may be returned in memory counts as returned both ways: in its registers,
+   and with its address in d0.  */
+
+static const predefined_function_abi &
+m68k_fntype_abi (const_tree fntype)
+{
+  if (!lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype)))
+    return default_function_abi;
+
+  /* How many of d0 and d1 the value takes.  */
+  unsigned int nregs = 0;
+  tree type = TREE_TYPE (fntype);
+  if (!VOID_TYPE_P (type))
+    {
+      machine_mode mode = TYPE_MODE (type);
+      nregs = 1;
+      if (mode != BLKmode
+	  && (IN_RANGE (GET_MODE_SIZE (mode), 5, 8)
+	      || refers_to_regno_p (FP0_REG, targetm.calls.function_value
+						(type, fntype, true))))
+	nregs = 2;
+    }
+
+  STATIC_ASSERT (3 < NUM_ABI_IDS);
+  predefined_function_abi &abi = function_abis[1 + nregs];
+  if (!abi.initialized_p ())
+    {
+      HARD_REG_SET changed = fixed_reg_set;
+      for (unsigned int i = 0; i < nregs; i++)
+	SET_HARD_REG_BIT (changed, D0_REG + i);
+      SET_HARD_REG_BIT (changed, FP0_REG);
+      SET_HARD_REG_BIT (changed, FP0_REG + 1);
+      abi.initialize (1 + nregs,
+		      default_function_abi.full_reg_clobbers () & changed);
+    }
+  return abi;
+}
+
+/* Implement TARGET_INSN_CALLEE_ABI.  Only direct calls rely on saveallregs:
+   a pointer to a saveallregs function can point to an ordinary one, often
+   without a warning.  */
+
+static const predefined_function_abi &
+m68k_insn_callee_abi (const rtx_insn *insn)
+{
+  tree fndecl = get_call_fndecl (insn);
+  return fndecl ? m68k_fntype_abi (TREE_TYPE (fndecl)) : default_function_abi;
+}
 
 /* The hard register the target of the sibcall being expanded is loaded
    into when it cannot stay a direct branch.  TARGET_FUNCTION_OK_FOR_SIBCALL
    (m68k_is_ok_for_sibcall) picks a scratch address register that carries
    no argument of that call, right before expand_call sets the call up.  */
 int m68k_sibcall_target_regno = STATIC_CHAIN_REGNUM;
+
+/* Like m68k_legitimize_call_address, for sibling calls.  */
 
 rtx
 m68k_legitimize_sibcall_address (rtx x)
@@ -8541,6 +8607,11 @@ static HARD_REG_SET
 m68k_zero_call_used_regs (HARD_REG_SET need_zeroed_hardregs)
 {
   rtx zero_fpreg = NULL_RTX;
+
+  /* A saveallregs function has restored these: see m68k_fntype_abi.  */
+  if (lookup_attribute ("saveallregs",
+			TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl))))
+    need_zeroed_hardregs &= ~reg_class_contents[FP_REGS];
 
   for (unsigned int regno = 0; regno < FIRST_PSEUDO_REGISTER; regno++)
     if (TEST_HARD_REG_BIT (need_zeroed_hardregs, regno))
