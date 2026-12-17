@@ -818,3 +818,5 @@ SYM (__muldi3):
 1:	moveq	IMM (1), d0
 2:	rts
 #endif /* L_amigaos_unordsf2 */
+
+#include "lb1amigaos-float.S"

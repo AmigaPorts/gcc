@@ -261,6 +261,18 @@ amigaos_init_libfuncs (void)
   set_optab_libfunc (gt_optab, DFmode, NULL);
   set_optab_libfunc (ge_optab, DFmode, NULL);
   set_optab_libfunc (unord_optab, DFmode, "_d0a0@__unorddf2");
+
+  /* libgcc's soft-float arithmetic takes floats in d0 and d1, and doubles in
+     d0/d1 and d2/d3, as the system's math libraries do.  */
+  set_optab_libfunc (add_optab, SFmode, "_d0d1@__addsf3");
+  set_optab_libfunc (sub_optab, SFmode, "_d0d1@__subsf3");
+  set_optab_libfunc (smul_optab, SFmode, "_d0d1@__mulsf3");
+  set_optab_libfunc (sdiv_optab, SFmode, "_d0d1@__divsf3");
+
+  set_optab_libfunc (add_optab, DFmode, "_d0d2@__adddf3");
+  set_optab_libfunc (sub_optab, DFmode, "_d0d2@__subdf3");
+  set_optab_libfunc (smul_optab, DFmode, "_d0d2@__muldf3");
+  set_optab_libfunc (sdiv_optab, DFmode, "_d0d2@__divdf3");
 #endif
 }
 
