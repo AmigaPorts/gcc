@@ -28,6 +28,12 @@ if { ![istarget m68k-*-amigaos*] } {
     return
 }
 
+# 1 if gcc is configured with --enable-checking=yes.  Such a gcc reports an
+# internal compiler error after the error of fatal_insn.
+proc check_effective_target_gcc_checking { } {
+    return [check_configured_with "enable-checking=yes"]
+}
+
 # With the amigaos thread model, a newlib program starts threads only with
 # -pthread, which links newlib-threads.o.  The extra flags of the gthread
 # tests: -pthread when they run with newlib, nothing otherwise.  The other

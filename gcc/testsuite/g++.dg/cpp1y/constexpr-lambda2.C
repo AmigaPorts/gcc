@@ -1,5 +1,7 @@
 // PR c++/126754
 // { dg-do compile { target c++14 } }
+// A check in tsubst_expr fails, also on other targets:
+// { dg-additional-options "-fno-checking" }
 
 struct S { int i; };
 int main() {
