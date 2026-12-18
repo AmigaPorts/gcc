@@ -108,8 +108,8 @@ struct m68k_args
   tree fntype; /* initial function type */
   bool incoming; /* the current function's own parameters, not a call */
   bool sas; /* assign registers as -msasregparm does */
-  bool helper; /* a libcall that takes integers and soft floats in data
-		  registers first, then in address registers */
+  const char *helper_regs; /* for a libcall with arguments in registers, the
+			      first register of each, such as "d0d2"; or null */
   /* For each hard register an argument starts in: the index of that
      argument and the mode m68k_function_arg gave it, or -1.  */
   int reg_arg[FIRST_PSEUDO_REGISTER];
@@ -272,7 +272,7 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   cum->regs_already_used = 0;
   cum->arg_num = 0;
   cum->sas = false;
-  cum->helper = false;
+  cum->helper_regs = nullptr;
   for (int i = 0; i < FIRST_PSEUDO_REGISTER; i++)
     cum->reg_arg[i] = -1;
 
@@ -371,20 +371,27 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
 }
 
 /* Initialize *CUMP for a call that the compiler makes to the library
-   function LIBNAME.  If the name has a -mmangle-regparm prefix, the function
-   takes its arguments, integers or soft floats, in the registers in which a
-   regparm (2) function takes integers.  Other library functions take their
-   arguments on the stack.  */
+   function LIBNAME.  If the name has a -mmangle-regparm prefix, that says
+   which registers its two arguments are in: d0 and d1 for @name, and the first
+   register of each for _d0d2@name, whatever the options.  Other library
+   functions take their arguments on the stack.  */
 
 void
 m68k_init_cumulative_libcall_args (CUMULATIVE_ARGS *cump, const_rtx libname)
 {
   m68k_init_cumulative_args (cump, NULL_TREE, NULL_TREE, false);
-  if (GET_CODE (libname) == SYMBOL_REF && strchr (XSTR (libname, 0), '@'))
+  if (GET_CODE (libname) != SYMBOL_REF)
+    return;
+
+  struct m68k_args *cum = *cump ? &mycum : &othercum;
+  const char *name = XSTR (libname, 0);
+  const char *at = strchr (name, '@');
+  if (at == name)
+    cum->helper_regs = "d0d1";
+  else if (at)
     {
-      struct m68k_args *cum = *cump ? &mycum : &othercum;
-      cum->num_of_regs = 2;
-      cum->helper = true;
+      gcc_assert (name[0] == '_' && at == name + 5);
+      cum->helper_regs = name + 1;
     }
 }
 
@@ -457,29 +464,38 @@ void m68k_function_arg_advance (cumulative_args_t cum_v,
 static int
 m68k_arg_regno (struct m68k_args * cum, machine_mode mode, const_tree type)
 {
+  if (cum->helper_regs)
+    {
+      /* The marker after the last argument.  */
+      if (mode == VOIDmode)
+	return -1;
+      gcc_assert (cum->arg_num < 2);
+      const char *reg = cum->helper_regs + 2 * cum->arg_num;
+      cum->last_arg_reg = (reg[0] == 'a' ? A0_REG : D0_REG) + reg[1] - '0';
+      cum->last_arg_len = hard_regno_nregs (cum->last_arg_reg, mode);
+      return cum->last_arg_reg;
+    }
+
   if (cum->num_of_regs)
     {
       int regbegin = -1, altregbegin = -1, len;
 
       /* FIXME: The last condition below is a workaround for a bug.  */
-      if (!cum->helper && TARGET_68881 && FLOAT_MODE_P(mode) &&
+      if (TARGET_68881 && FLOAT_MODE_P(mode) &&
       GET_MODE_UNIT_SIZE (mode) <= 12 && (GET_MODE_CLASS (mode) != MODE_COMPLEX_FLOAT || mode == SCmode))
 	{
 	  regbegin = 16; /* FPx */
 	  len = GET_MODE_NUNITS(mode);
 	}
       /* FIXME: Two last conditions below are workarounds for bugs.  */
-      else if (cum->helper
-	       || (INTEGRAL_MODE_P (mode) && mode != CQImode
-		   && mode != CHImode))
+      else if (INTEGRAL_MODE_P (mode) && mode != CQImode && mode != CHImode)
 	{
-	  if (type ? POINTER_TYPE_P (type) : !cum->helper)
+	  if (!type || POINTER_TYPE_P(type))
 	    regbegin = 8; /* Ax */
 	  else
 	    regbegin = 0; /* Dx */
 
-	  /* -msasregparm doesn't change the registers of the helpers.  */
-	  if (cum->helper || (!sas_regparm && !cum->sas))
+	  if (!sas_regparm && !cum->sas)
 	    altregbegin = 8 - regbegin;
 	  len = (GET_MODE_SIZE (mode) + (UNITS_PER_WORD - 1)) / UNITS_PER_WORD;
 	}
