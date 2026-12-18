@@ -38,6 +38,7 @@
 #include "df.h"
 #include "alias.h"
 #include "fold-const.h"
+#include "gimple.h"
 #include "calls.h"
 #include "stor-layout.h"
 #include "varasm.h"
@@ -1471,9 +1472,39 @@ m68k_output_block_copy_loop (rtx *operands)
   return "";
 }
 
-/* MAY_OVERLAP is set by movmemsi (memmove): the blocks may overlap, so
-   the copy direction must be provable from the operands, otherwise the
-   libcall is the only safe choice.  cpymemsi passes false.  */
+/* A MEM_REF for a string builtin often names a pointer SSA_NAME,
+   even for a constant offset from another pointer.  Only look through
+   an actual pointer addition.  A MEM with an unknown offset may have
+   lost part of its address and is not sufficient evidence.  */
+
+static tree
+m68k_block_base (rtx mem, HOST_WIDE_INT *offset)
+{
+  tree ref = MEM_EXPR (mem);
+  if (!ref || TREE_CODE (ref) != MEM_REF
+      || !integer_zerop (TREE_OPERAND (ref, 1))
+      || !MEM_OFFSET_KNOWN_P (mem) || !known_eq (MEM_OFFSET (mem), 0))
+    return NULL_TREE;
+
+  tree base = TREE_OPERAND (ref, 0);
+  if (TREE_CODE (base) != SSA_NAME)
+    return NULL_TREE;
+  *offset = 0;
+  gimple *def = SSA_NAME_DEF_STMT (base);
+  if (def && is_gimple_assign (def)
+      && gimple_assign_rhs_code (def) == POINTER_PLUS_EXPR
+      && TREE_CODE (gimple_assign_rhs2 (def)) == INTEGER_CST)
+    {
+      *offset = wi::to_wide (gimple_assign_rhs2 (def)).to_shwi ();
+      base = gimple_assign_rhs1 (def);
+      if (TREE_CODE (base) != SSA_NAME)
+	return NULL_TREE;
+    }
+  return base;
+}
+
+/* movmemsi (memmove) allows overlap.  Only stream the copy if
+   its direction is known.  cpymemsi passes false.  */
 int
 m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
 		   bool may_overlap)
@@ -1534,6 +1565,30 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
 	  /* If destination is ahead of source and they overlap, switch to backward. */
 	  if (d_off > s_off && d_off < s_off + size)
 	    backward = true;
+	}
+    }
+
+  /* Two distinct MEM_REFs can still be based on the same pointer.
+     Limit the extra expansion to speed builds on the 68020 through
+     68060.  TARGET_68020 alone would include CPU32.  With explicit
+     strict alignment, even aligned pointers can give odd end addresses
+     for a backward copy.  */
+  if (may_overlap && !direction_known && IN_RANGE (size, 1, 4096)
+      && optimize >= 2 && !for_size
+      && (m68k_cpu == m68020 || m68k_cpu == m68030
+	  || m68k_cpu == m68040 || m68k_cpu == m68060)
+      && !(TARGET_STRICT_ALIGNMENT
+	   && (target_flags_explicit & MASK_STRICT_ALIGNMENT))
+      && !MEM_VOLATILE_P (blkdest) && !MEM_VOLATILE_P (blksrc))
+    {
+      HOST_WIDE_INT d, s;
+      tree dst_base = m68k_block_base (blkdest, &d);
+      tree src_base = m68k_block_base (blksrc, &s);
+      if (dst_base && dst_base == src_base && d != s
+	  && IN_RANGE (d - s, 1 - size, size - 1))
+	{
+	  direction_known = true;
+	  backward = d > s;
 	}
     }
 
