@@ -1,4 +1,4 @@
-/* Soft-float arithmetic for AmigaOS.
+/* Soft-float arithmetic and conversions for AmigaOS.
    Copyright (C) 2026 Free Software Foundation, Inc.
 
 This file is part of GCC.
@@ -1608,3 +1608,369 @@ Lfdiv_zero:
 	moveml	sp@+, d2-d5
 	rts
 #endif /* L_amigaos_divsf3 */
+
+/* The conversions between 32-bit integers, floats and doubles.  The argument
+   is in d0, or d0 and d1, and so is the result.  They don't use the FPU: they
+   are short, and on a 68000 the test for one would take a tenth of their
+   time.  */
+
+/* Shift d0, which isn't 0, left until bit 31 is set, and subtract the number
+   of bits from d1.  */
+	.macro	normalize
+	cmpl	IMM (0x10000), d0
+	jcc	1f
+	swap	d0
+	subw	IMM (16), d1
+1:	cmpl	IMM (0x1000000), d0
+	jcc	2f
+	lsll	IMM (8), d0
+	subqw	IMM (8), d1
+2:	cmpl	IMM (0x10000000), d0
+	jcc	3f
+	lsll	IMM (4), d0
+	subqw	IMM (4), d1
+3:	cmpl	IMM (0x40000000), d0
+	jcc	4f
+	lsll	IMM (2), d0
+	subqw	IMM (2), d1
+4:	tstl	d0
+	jmi	5f
+	addl	d0, d0
+	subqw	IMM (1), d1
+5:
+	.endm
+
+#ifdef L_amigaos_floatsidf
+/* d1 = the sign and the exponent of bit 31, d0 = the mantissa from bit 31
+   down.  Every integer is exact.  */
+	function "@__floatunsidf"
+	movew	IMM (0x3ff + 31), d1
+	tstl	d0
+	jne	Lfloatdf_normalize
+	moveq	IMM (0), d1
+	rts
+
+	function "@__floatsidf"
+	movew	IMM (0x3ff + 31), d1
+	tstl	d0
+	jgt	Lfloatdf_normalize
+	jne	1f
+	moveq	IMM (0), d1
+	rts
+1:	negl	d0
+	movew	IMM (0x800 + 0x3ff + 31), d1
+Lfloatdf_normalize:
+	normalize
+	lslw	IMM (4), d1
+	swap	d1
+	clrw	d1
+	movel	d1, a0			| sign and exponent
+	movel	d0, d1
+	swap	d1
+	clrw	d1
+	lsll	IMM (5), d1		| the last 11 bits of the mantissa
+	swap	d0
+	roll	IMM (5), d0
+	andl	IMM (0xfffff), d0	| the first 20, without the leading bit
+	addl	a0, d0
+	rts
+#endif /* L_amigaos_floatsidf */
+
+#ifdef L_amigaos_floatsisf
+/* d1 = the sign and the exponent of bit 31, d0 = the mantissa from bit 31
+   down: 24 bits, and 8 that are rounded off.  */
+	function "@__floatunsisf"
+	movew	IMM (0x7f + 31), d1
+	tstl	d0
+	jne	Lfloatsf_normalize
+	rts
+
+	function "@__floatsisf"
+	movew	IMM (0x7f + 31), d1
+	tstl	d0
+	jgt	Lfloatsf_normalize
+	jne	1f
+	rts
+1:	negl	d0
+	movew	IMM (0x100 + 0x7f + 31), d1
+Lfloatsf_normalize:
+	normalize
+	addl	IMM (0x80), d0
+	jcc	1f
+	movel	IMM (0x80000000), d0	| rounded up to the next power of 2
+	addqw	IMM (1), d1
+	jra	2f
+1:	tstb	d0
+	jne	2f
+	bclr	IMM (8), d0		| a tie: to even
+2:	lsrl	IMM (8), d0
+	subqw	IMM (1), d1		| the leading bit adds 1 to the exponent
+	swap	d1
+	clrw	d1
+	lsll	IMM (7), d1
+	addl	d1, d0
+	rts
+#endif /* L_amigaos_floatsisf */
+
+#ifdef L_amigaos_fixdfsi
+/* They truncate.  A number that is too large gives the largest integer of its
+   sign, as libgcc's C functions do, and so does a NaN.  A negative number
+   gives the same bits unsigned as signed.  */
+	function "_d0@__fixunsdfsi"
+	tstl	d0
+	jmi	Lfixdf
+	cmpl	IMM (0x41e00000), d0
+	jcs	Lfixdf			| less than 2^31
+	cmpl	IMM (0x41f00000), d0
+	jcc	1f
+	lsll	IMM (8), d0		| the mantissa's first 32 bits
+	lsll	IMM (3), d0
+	bset	IMM (31), d0
+	swap	d1
+	lsrw	IMM (5), d1
+	orw	d1, d0
+	rts
+1:	moveq	IMM (-1), d0
+	rts
+
+	function "_d0@__fixdfsi"
+Lfixdf:	movel	d0, a0			| the sign
+	movel	d1, a1
+	swap	d0
+	movew	d0, d1
+	andw	IMM (15), d0
+	orw	IMM (16), d0
+	swap	d0			| the mantissa's first 21 bits
+	andw	IMM (0x7ff0), d1
+	subw	IMM (0x3ff0), d1
+	jcs	Lfixdf_zero		| less than 1
+	cmpw	IMM (21 * 16), d1
+	jcc	Lfixdf_large
+	lsrw	IMM (4), d1
+	negw	d1
+	addw	IMM (20), d1
+	lsrl	d1, d0
+Lfixdf_sign:
+	movel	a0, d1
+	jpl	1f
+	negl	d0
+1:	rts
+Lfixdf_zero:
+	moveq	IMM (0), d0
+	rts
+/* 2^21 or more: the low long has some of the bits.  */
+Lfixdf_large:
+	cmpw	IMM (31 * 16), d1
+	jcc	Lfixdf_overflow
+	lsrw	IMM (4), d1
+	subw	IMM (20), d1
+	lsll	d1, d0
+	movel	d2, sp@-
+	movel	a1, d2
+	negw	d1
+	addw	IMM (32), d1
+	lsrl	d1, d2
+	orl	d2, d0
+	movel	sp@+, d2
+	jra	Lfixdf_sign
+Lfixdf_overflow:
+	movel	IMM (0x7fffffff), d0
+	movel	a0, d1
+	jpl	1f
+	addql	IMM (1), d0
+1:	rts
+#endif /* L_amigaos_fixdfsi */
+
+#ifdef L_amigaos_fixsfsi
+/* As the ones for doubles.  */
+	function "_d0@__fixunssfsi"
+	tstl	d0
+	jmi	Lfixsf
+	cmpl	IMM (0x4f000000), d0
+	jcs	Lfixsf			| less than 2^31
+	cmpl	IMM (0x4f800000), d0
+	jcc	1f
+	lsll	IMM (8), d0
+	bset	IMM (31), d0
+	rts
+1:	moveq	IMM (-1), d0
+	rts
+
+	function "_d0@__fixsfsi"
+Lfixsf:	movel	d0, a0			| the sign
+	swap	d0
+	movew	d0, d1
+	andw	IMM (0x7f), d0
+	orw	IMM (0x80), d0
+	swap	d0			| the mantissa's 24 bits
+	andw	IMM (0x7f80), d1
+	subw	IMM (0x3f80), d1
+	jcs	Lfixsf_zero		| less than 1
+	lsrw	IMM (7), d1
+	subw	IMM (23), d1
+	jgt	Lfixsf_large
+	negw	d1
+	lsrl	d1, d0
+Lfixsf_sign:
+	movel	a0, d1
+	jpl	1f
+	negl	d0
+1:	rts
+Lfixsf_zero:
+	moveq	IMM (0), d0
+	rts
+Lfixsf_large:				| 2^24 or more
+	cmpw	IMM (8), d1
+	jcc	Lfixsf_overflow
+	lsll	d1, d0
+	jra	Lfixsf_sign
+Lfixsf_overflow:
+	movel	IMM (0x7fffffff), d0
+	movel	a0, d1
+	jpl	1f
+	addql	IMM (1), d0
+1:	rts
+#endif /* L_amigaos_fixsfsi */
+
+#ifdef L_amigaos_extendsfdf2
+/* Every float is exact as a double.  */
+	function "_d0@__extendsfdf2"
+	movel	d0, d1
+	addl	d1, d1			| without the sign
+	cmpl	IMM (0xff000000), d1
+	jcc	Lextend_special
+	cmpl	IMM (0x01000000), d1
+	jcs	Lextend_small
+	moveq	IMM (7), d1
+	andl	d0, d1
+	rorl	IMM (3), d1		| the last 3 bits start the low long
+	lsrl	IMM (3), d0		| the sign is in bit 28 now
+	btst	IMM (28), d0
+	jne	1f
+	addl	IMM (0x38000000), d0	| (1023 - 127) << 20
+	rts
+1:	addl	IMM (0xa8000000), d0	| the same, and the sign back in bit 31
+	rts
+Lextend_special:
+	jne	1f
+	andl	IMM (0x80000000), d0	| an infinity
+	orl	IMM (0x7ff00000), d0
+	moveq	IMM (0), d1
+	rts
+1:	movel	IMM (0x7ff80000), d0
+	moveq	IMM (0), d1
+	rts
+Lextend_small:
+	tstl	d1
+	jne	1f
+	rts				| 0, with its sign
+/* Subnormal: d1 is the mantissa, shifted left by 1.  Shift it until its
+   leading bit is bit 24.  a0 = the exponent, in units of 16.  */
+1:	andl	IMM (0x80000000), d0
+	movel	d0, a1
+	movew	IMM ((1023 - 126) * 16), a0
+2:	subw	IMM (16), a0
+	addl	d1, d1
+	btst	IMM (24), d1
+	jeq	2b
+	movel	d1, d0
+	lsrl	IMM (4), d0
+	andl	IMM (0xfffff), d0
+	swap	d0
+	addw	a0, d0
+	swap	d0
+	addl	a1, d0
+	rorl	IMM (4), d1
+	andl	IMM (0xf0000000), d1
+	rts
+#endif /* L_amigaos_extendsfdf2 */
+
+#ifdef L_amigaos_truncdfsf2
+/* a0 = the high long, for the sign, a1 = the low long.  */
+	function "_d0@__truncdfsf2"
+	movel	d0, a0
+	movel	d1, a1
+	addl	d1, d1
+	addxl	d0, d0			| the first of 3 bits, and the sign goes
+	subl	IMM (0x70200000), d0	| (1023 - 127 + 1) << 21
+	cmpl	IMM (0x1fc00000), d0	| 254 - 1 exponents, << 21
+	jcc	Ltrunc_range
+	addl	d1, d1
+	addxl	d0, d0
+	addl	d1, d1
+	addxl	d0, d0
+	tstl	d1			| to nearest, ties to even
+	jpl	2f
+	addl	d1, d1
+	jne	1f
+	btst	IMM (0), d0
+	jeq	2f
+1:	addql	IMM (1), d0		| carries into the exponent if it has to
+2:	addl	IMM (0x00800000), d0	| the exponent's 1 from the subl
+	movel	a0, d1
+	jpl	3f
+	bset	IMM (31), d0
+3:	rts
+
+/* Too large for a float, an infinity, a NaN, or less than the smallest normal
+   float.  */
+Ltrunc_range:
+	movel	a0, d0
+	addl	d0, d0			| without the sign
+	cmpl	IMM (0xffe00000), d0
+	jhi	Ltrunc_nan
+	jne	1f
+	movel	a1, d1
+	jne	Ltrunc_nan
+1:	cmpl	IMM ((1023 + 128) << 21), d0
+	jcs	Ltrunc_small
+	movel	IMM (0x7f800000), d0	| an infinity
+Ltrunc_sign:
+	movel	a0, d1
+	jpl	1f
+	bset	IMM (31), d0
+1:	rts
+Ltrunc_nan:
+	movel	IMM (0x7fc00000), d0
+	rts
+/* The result is subnormal or 0: the mantissa, with its leading bit, shifted
+   right by 926 - exponent, and rounded.  */
+Ltrunc_small:
+	moveml	d2-d3, sp@-
+	swap	d0
+	lsrw	IMM (5), d0		| the exponent
+	movew	IMM (926), d3
+	subw	d0, d3
+	movel	a0, d0
+	andl	IMM (0xfffff), d0
+	bset	IMM (20), d0
+	movel	a1, d1
+	moveq	IMM (0), d2		| the bits shifted out, and bit 0 for more
+	cmpw	IMM (55), d3
+	jcs	1f
+	moveq	IMM (0), d1		| less than half of the smallest float
+	jra	6f
+1:	cmpw	IMM (32), d3
+	jcs	2f
+	movel	d1, d2
+	movel	d0, d1
+	moveq	IMM (0), d0
+	subw	IMM (32), d3
+	jeq	4f
+2:	lsrl	IMM (1), d0
+	roxrl	IMM (1), d1
+	roxrl	IMM (1), d2
+	jcc	3f
+	orw	IMM (1), d2
+3:	subqw	IMM (1), d3
+	jne	2b
+4:	addl	d2, d2
+	jcc	6f
+	jne	5f
+	btst	IMM (0), d1
+	jeq	6f
+5:	addql	IMM (1), d1
+6:	movel	d1, d0
+	moveml	sp@+, d2-d3
+	jra	Ltrunc_sign
+#endif /* L_amigaos_truncdfsf2 */

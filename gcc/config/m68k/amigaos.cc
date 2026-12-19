@@ -273,6 +273,19 @@ amigaos_init_libfuncs (void)
   set_optab_libfunc (sub_optab, DFmode, "_d0d2@__subdf3");
   set_optab_libfunc (smul_optab, DFmode, "_d0d2@__muldf3");
   set_optab_libfunc (sdiv_optab, DFmode, "_d0d2@__divdf3");
+
+  /* The conversions between 32-bit integers, floats and doubles take their
+     argument in d0, or d0/d1.  */
+  set_conv_libfunc (sfloat_optab, SFmode, SImode, "@__floatsisf");
+  set_conv_libfunc (ufloat_optab, SFmode, SImode, "@__floatunsisf");
+  set_conv_libfunc (sfloat_optab, DFmode, SImode, "@__floatsidf");
+  set_conv_libfunc (ufloat_optab, DFmode, SImode, "@__floatunsidf");
+  set_conv_libfunc (sfix_optab, SImode, SFmode, "_d0@__fixsfsi");
+  set_conv_libfunc (ufix_optab, SImode, SFmode, "_d0@__fixunssfsi");
+  set_conv_libfunc (sfix_optab, SImode, DFmode, "_d0@__fixdfsi");
+  set_conv_libfunc (ufix_optab, SImode, DFmode, "_d0@__fixunsdfsi");
+  set_conv_libfunc (sext_optab, DFmode, SFmode, "_d0@__extendsfdf2");
+  set_conv_libfunc (trunc_optab, SFmode, DFmode, "_d0@__truncdfsf2");
 #endif
 }
 
