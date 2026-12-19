@@ -372,9 +372,9 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
 
 /* Initialize *CUMP for a call that the compiler makes to the library
    function LIBNAME.  If the name has a -mmangle-regparm prefix, that says
-   which registers its two arguments are in: d0 and d1 for @name, and the first
-   register of each for _d0d2@name, whatever the options.  Other library
-   functions take their arguments on the stack.  */
+   which registers its arguments are in: d0 and d1 for @name, and the first
+   register of each for _d0d2@name or _d0@name, whatever the options.  Other
+   library functions take their arguments on the stack.  */
 
 void
 m68k_init_cumulative_libcall_args (CUMULATIVE_ARGS *cump, const_rtx libname)
@@ -390,7 +390,7 @@ m68k_init_cumulative_libcall_args (CUMULATIVE_ARGS *cump, const_rtx libname)
     cum->helper_regs = "d0d1";
   else if (at)
     {
-      gcc_assert (name[0] == '_' && at == name + 5);
+      gcc_assert (name[0] == '_' && (at - name) % 2 == 1);
       cum->helper_regs = name + 1;
     }
 }
@@ -469,8 +469,9 @@ m68k_arg_regno (struct m68k_args * cum, machine_mode mode, const_tree type)
       /* The marker after the last argument.  */
       if (mode == VOIDmode)
 	return -1;
-      gcc_assert (cum->arg_num < 2);
       const char *reg = cum->helper_regs + 2 * cum->arg_num;
+      /* The name has the register of every argument.  */
+      gcc_assert (reg[0] == 'a' || reg[0] == 'd');
       cum->last_arg_reg = (reg[0] == 'a' ? A0_REG : D0_REG) + reg[1] - '0';
       cum->last_arg_len = hard_regno_nregs (cum->last_arg_reg, mode);
       return cum->last_arg_reg;
