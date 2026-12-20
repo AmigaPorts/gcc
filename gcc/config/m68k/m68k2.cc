@@ -1314,8 +1314,12 @@ m68k_emit_movmemsi(rtx blkdest, rtx blksrc, rtx length, rtx alignment,
      Limit the extra expansion to speed builds on the 68020 through
      68060.  TARGET_68020 alone would include CPU32.  With explicit
      strict alignment, even aligned pointers can give odd end addresses
-     for a backward copy.  */
-  if (may_overlap && !direction_known && IN_RANGE (size, 1, 4096)
+     for a backward copy.  The library aligns the destination before it
+     copies longs and the inline loop can't, so without a known
+     alignment of 4 only short moves win: misaligned longs are slow on
+     the 68060 in particular.  */
+  int overlap_limit = align >= 4 ? 4096 : TUNE_68060 ? 64 : 256;
+  if (may_overlap && !direction_known && IN_RANGE (size, 1, overlap_limit)
       && optimize >= 2 && !for_size
       && (m68k_cpu == m68020 || m68k_cpu == m68030
 	  || m68k_cpu == m68040 || m68k_cpu == m68060)

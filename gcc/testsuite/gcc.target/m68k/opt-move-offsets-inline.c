@@ -7,13 +7,13 @@
 void
 move_down (char *p)
 {
-  __builtin_memmove (p + 2, p + 4, 128);
+  __builtin_memmove (p + 2, p + 4, 64);
 }
 
 void
 move_up (char *p)
 {
-  __builtin_memmove (p + 4, p + 2, 128);
+  __builtin_memmove (p + 4, p + 2, 64);
 }
 
 /* { dg-final { scan-assembler-not "memmove" } } */
