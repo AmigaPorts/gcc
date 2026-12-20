@@ -1,5 +1,5 @@
-/* The 68000's 32-bit multiply and divide helpers, the 64-bit ones, and the
-   soft-float compares, for AmigaOS.
+/* The 68000's 32-bit multiply and divide helpers, the 64-bit ones and shifts,
+   and the soft-float compares, for AmigaOS.
    Copyright (C) 2026 Free Software Foundation, Inc.
 
 This file is part of GCC.
@@ -582,6 +582,91 @@ SYM (__muldi3):
 	moveml	sp@(4), d0/d1/a0/a1
 	jmp	"_d0a0@__muldi3"
 #endif /* L_amigaos_muldi3 */
+
+/* The 64-bit shifts, which gcc calls where it optimizes for size.  d0:d1 = X,
+   a0 = the number of bits, less than 64.  */
+
+#ifdef L_ashldi3
+	.text
+	.globl	"_d0a0@__ashldi3"
+	.weak	"_d0a0@__ashldi3"
+"_d0a0@__ashldi3":
+	movel	d2, a1
+	movew	a0, d2
+	subw	IMM (32), d2
+	jcs	1f
+	movel	d1, d0		| 32 bits or more
+	lsll	d2, d0
+	moveq	IMM (0), d1
+	movel	a1, d2
+	rts
+1:	movel	d3, sp@-
+	movel	d1, d3
+	negw	d2
+	lsrl	d2, d3		| what moves to the high long; by 32, to 0, for 0 bits
+	movew	a0, d2
+	lsll	d2, d0
+	lsll	d2, d1
+	orl	d3, d0
+	movel	sp@+, d3
+	movel	a1, d2
+	rts
+#endif /* L_ashldi3 */
+
+#ifdef L_ashrdi3
+	.text
+	.globl	"_d0a0@__ashrdi3"
+	.weak	"_d0a0@__ashrdi3"
+"_d0a0@__ashrdi3":
+	movel	d2, a1
+	movew	a0, d2
+	subw	IMM (32), d2
+	jcs	1f
+	movel	d0, d1		| 32 bits or more
+	asrl	d2, d1
+	addl	d0, d0
+	subxl	d0, d0		| the sign
+	movel	a1, d2
+	rts
+1:	movel	d3, sp@-
+	movel	d0, d3
+	negw	d2
+	lsll	d2, d3		| what moves to the low long; by 32, to 0, for 0 bits
+	movew	a0, d2
+	asrl	d2, d0
+	lsrl	d2, d1
+	orl	d3, d1
+	movel	sp@+, d3
+	movel	a1, d2
+	rts
+#endif /* L_ashrdi3 */
+
+#ifdef L_lshrdi3
+	.text
+	.globl	"_d0a0@__lshrdi3"
+	.weak	"_d0a0@__lshrdi3"
+"_d0a0@__lshrdi3":
+	movel	d2, a1
+	movew	a0, d2
+	subw	IMM (32), d2
+	jcs	1f
+	movel	d0, d1		| 32 bits or more
+	lsrl	d2, d1
+	moveq	IMM (0), d0
+	movel	a1, d2
+	rts
+1:	movel	d3, sp@-
+	movel	d0, d3
+	negw	d2
+	lsll	d2, d3		| what moves to the low long; by 32, to 0, for 0 bits
+	movew	a0, d2
+	lsrl	d2, d0
+	lsrl	d2, d1
+	orl	d3, d1
+	movel	sp@+, d3
+	movel	a1, d2
+	rts
+#endif /* L_lshrdi3 */
 
 /* The soft-float compares.  They compare the operands as integers; the ones
    in lb1sf68.S call __cmpdf2_internal, which links the soft-float arithmetic
