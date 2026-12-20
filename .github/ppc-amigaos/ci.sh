@@ -87,21 +87,60 @@ step_bootstrap() {
   make -j "$JOBS" all-gcc MAKEINFO=true
 }
 
+# clib2's libraries for SPE (-mcpu=8548, the A1222), which gcc's specs
+# take from a subdirectory spe of clib2's library directory, and its
+# clib2/spe multilib links with.  The large data ones only, as the
+# soft-float variant of clib2's makefile.
+CLIB2_SPE_TARGETS="crt0.o crtbegin.o crtend.o libc.a libunix.a libm.a
+  libnet.a libdebug.a libamiga.a libprofile.a"
+
 step_clibs() {
+  local f
+
+  # The SPE builds use the same source again, in trees of their own: the
+  # clib2 makefile has no variant for it, and clib4's build edits files of
+  # its tree.
   fetch "$CLIB2_REPO" clib2 "$CLIB2_REF"
+  rm -rf clib2-spe
+  cp -a clib2 clib2-spe
   make -C clib2/library -f GNUmakefile.os4 -j "$JOBS" \
     CC="$XGCC -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration" \
     AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib"
+  make -C clib2-spe/library -f GNUmakefile.os4 -j "$JOBS" \
+    CC="$XGCC -mcpu=8548" AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib" \
+    $(for f in $CLIB2_SPE_TARGETS; do echo "lib/$f"; done)
   mkdir -p "$SDK_DIR/clib2"
   cp -Rp clib2/library/include clib2/library/lib "$SDK_DIR/clib2/"
+  mkdir -p "$SDK_DIR/clib2/lib/spe"
+  for f in $CLIB2_SPE_TARGETS; do
+    cp -p "clib2-spe/library/lib/$f" "$SDK_DIR/clib2/lib/spe/"
+  done
 
   fetch "$CLIB4_REPO" clib4 "$CLIB4_REF"
+  rm -rf clib4-spe
+  cp -a clib4 clib4-spe
   make -C clib4 -f GNUmakefile.os4 -j "$JOBS" \
     CC="$XGCC" AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib" \
     STRIP="$TARGET-strip" INSTALL_PREFIX="$SDK_DIR/clib4" \
     SDK_INCLUDE="$SDK_DIR/include"
   mkdir -p "$SDK_DIR/clib4/include" "$SDK_DIR/clib4/lib"
   make -C clib4 -f GNUmakefile.os4 install INSTALL_PREFIX="$SDK_DIR/clib4"
+
+  # clib4 for SPE, whose startup code and libraries gcc's specs take from
+  # a subdirectory spe of clib4's library directory, and its clib4/spe
+  # multilib links with: libgcc_s.so with its shcrtbegin.o.  The SPE build
+  # copies files to INSTALL_PREFIX as it goes, so that is a scratch
+  # directory.  clib4.library itself links with libgcc, which doesn't
+  # exist yet, and gcc's build doesn't need it, so it is left out.
+  make -C clib4-spe -f GNUmakefile.os4 -j "$JOBS" \
+    CC="$XGCC" AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib" \
+    STRIP="$TARGET-strip" SDK_INCLUDE="$SDK_DIR/include" \
+    SPE=yes INSTALL_PREFIX="$WORK/clib4-spe/install" \
+    gitver prepare all-targets all-libs
+  mkdir -p "$SDK_DIR/clib4/lib/spe"
+  cp -p clib4-spe/build/lib/soft-float/*.[ao] \
+    clib4-spe/build/lib/soft-float/*.so "$SDK_DIR/clib4/lib/spe/"
+  ln -s ../libauto.a "$SDK_DIR/clib4/lib/spe/libauto.a"
 }
 
 step_gcc() {
