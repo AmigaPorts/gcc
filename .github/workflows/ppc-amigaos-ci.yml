@@ -26,11 +26,16 @@ env:
   PREFIX: ${{ github.workspace }}/prefix
   BINUTILS_REPO: https://github.com/AmigaPorts/binutils-gdb.git
   BINUTILS_REF: ${{ inputs.binutils_ref || 'amiga-2.47' }}
-  # clib2 as pinned by adtools; clib4 2.5, the first with gcc 15+ fixes.
-  CLIB2_REPO: https://github.com/sodero/clib2.git
-  CLIB2_REF: 1a42c693e03881f6f969c43ab36ce20d2569751d
-  CLIB4_REPO: https://github.com/AmigaLabs/clib4.git
-  CLIB4_REF: c640af22a7eea76260ac6ab631fb01ca96870576
+  # gcc also builds its runtime libraries for SPE (-mcpu=8548) with clib2
+  # and clib4, so both are built for SPE too: clib2 from AmigaPorts, which
+  # builds for SPE since AmigaPorts/clib2#28, and clib4 from AmigaPorts'
+  # fork, AmigaLabs' development branch with the commits that build it for
+  # SPE with gcc 16.  The same as container-amiga-gcc.  clib2 also has the
+  # fix that lets -msdata=sysv programs link (AmigaPorts/clib2#46).
+  CLIB2_REPO: https://github.com/AmigaPorts/clib2.git
+  CLIB2_REF: 8e1223deccd671e0129b75f6476c8fb05dbae59d
+  CLIB4_REPO: https://github.com/AmigaPorts/clib4.git
+  CLIB4_REF: b310ffe8c5ae6ad090bdeb2799549bade609d6ea
   SDK_VERSION: "54.16"
   SDK_URL: https://www.hyperion-entertainment.com/index.php?option=com_registration&view=download&format=raw&file=127
   # Under the amigaos thread model __gthread_cond_t is not a pthread object.
