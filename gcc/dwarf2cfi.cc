@@ -2474,6 +2474,18 @@ cfi_label_required_p (dw_cfi_ref cfi)
   return false;
 }
 
+/* Return true if INSN ends a sequence of argument pushes for
+   compact_args_cfi: anything but an ordinary instruction, or one that is
+   frame related, a delay-slot SEQUENCE or inline asm.  */
+static bool
+args_cfi_boundary_p (rtx_insn *insn)
+{
+  return (!NONJUMP_INSN_P (insn) || RTX_FRAME_RELATED_P (insn)
+	  || GET_CODE (PATTERN (insn)) == SEQUENCE
+	  || GET_CODE (PATTERN (insn)) == ASM_INPUT
+	  || asm_noperands (PATTERN (insn)) >= 0);
+}
+
 /* In a synchronous unwind table a sequence of argument pushes needs
    only the CFA offset that reaches the call.  Remove an earlier offset
    only if another absolute offset supersedes it in straight-line code.
@@ -2488,19 +2500,22 @@ compact_args_cfi ()
 	  && NOTE_CFI (insn)->dw_cfi_opc == DW_CFA_def_cfa_offset)
 	{
 	  rtx_insn *prev = PREV_INSN (insn);
-	  if (prev && NONJUMP_INSN_P (prev) && !RTX_FRAME_RELATED_P (prev)
+	  if (prev && !args_cfi_boundary_p (prev)
 	      && find_reg_note (prev, REG_ARGS_SIZE, NULL_RTX))
 	    {
 	      if (pending)
-		remove_insn (pending);
+		{
+		  if (dump_file)
+		    fprintf (dump_file,
+			     "Removed a CFA offset superseded at insn %d\n",
+			     INSN_UID (prev));
+		  remove_insn (pending);
+		}
 	      pending = insn;
 	      continue;
 	    }
 	}
-      if (!NONJUMP_INSN_P (insn) || RTX_FRAME_RELATED_P (insn)
-	  || GET_CODE (PATTERN (insn)) == SEQUENCE
-	  || asm_noperands (PATTERN (insn)) >= 0
-	  || GET_CODE (PATTERN (insn)) == ASM_INPUT)
+      if (args_cfi_boundary_p (insn))
 	pending = nullptr;
     }
 }
