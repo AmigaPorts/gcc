@@ -258,6 +258,12 @@ amigaos_init_libfuncs (void)
   set_optab_libfunc (smod_optab, DImode, "_d0a0@__moddi3");
   set_optab_libfunc (umod_optab, DImode, "_d0a0@__umoddi3");
 
+  /* The 64-bit shifts, which are calls only where gcc optimizes for size,
+     take the number of bits in a0.  */
+  set_optab_libfunc (ashl_optab, DImode, "_d0a0@__ashldi3");
+  set_optab_libfunc (ashr_optab, DImode, "_d0a0@__ashrdi3");
+  set_optab_libfunc (lshr_optab, DImode, "_d0a0@__lshrdi3");
+
   /* The soft-float compares take floats in d0 and d1, and doubles in d0/d1
      and a0/a1.  Without a function for > and >=, prepare_float_lib_cmp swaps
      the operands and calls the function for < and <=.  */
