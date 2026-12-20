@@ -1615,29 +1615,50 @@ Lfdiv_zero:
    time.  */
 
 /* Shift d0, which isn't 0, left until bit 31 is set, and subtract the number
-   of bits from d1.  */
-	.macro	normalize
+   of bits from COUNT.  */
+	.macro	normalize count=d1
 	cmpl	IMM (0x10000), d0
 	jcc	1f
 	swap	d0
-	subw	IMM (16), d1
+	subw	IMM (16), \count
 1:	cmpl	IMM (0x1000000), d0
 	jcc	2f
 	lsll	IMM (8), d0
-	subqw	IMM (8), d1
+	subqw	IMM (8), \count
 2:	cmpl	IMM (0x10000000), d0
 	jcc	3f
 	lsll	IMM (4), d0
-	subqw	IMM (4), d1
+	subqw	IMM (4), \count
 3:	cmpl	IMM (0x40000000), d0
 	jcc	4f
 	lsll	IMM (2), d0
-	subqw	IMM (2), d1
+	subqw	IMM (2), \count
 4:	tstl	d0
 	jmi	5f
 	addl	d0, d0
-	subqw	IMM (1), d1
+	subqw	IMM (1), \count
 5:
+	.endm
+
+/* Round the mantissa in d0, whose bit 31 is set, to 24 bits, to nearest and
+   ties to even, and pack it with the sign and the exponent of bit 31, which
+   are in d1.  */
+	.macro	pack_float
+	addl	IMM (0x80), d0
+	jcc	1f
+	movel	IMM (0x80000000), d0	| rounded up to the next power of 2
+	addqw	IMM (1), d1
+	jra	2f
+1:	tstb	d0
+	jne	2f
+	bclr	IMM (8), d0		| a tie: to even
+2:	lsrl	IMM (8), d0
+	subqw	IMM (1), d1		| the leading bit adds 1 to the exponent
+	swap	d1
+	clrw	d1
+	lsll	IMM (7), d1
+	addl	d1, d0
+	rts
 	.endm
 
 #ifdef L_amigaos_floatsidf
@@ -1695,21 +1716,7 @@ Lfloatdf_normalize:
 	movew	IMM (0x100 + 0x7f + 31), d1
 Lfloatsf_normalize:
 	normalize
-	addl	IMM (0x80), d0
-	jcc	1f
-	movel	IMM (0x80000000), d0	| rounded up to the next power of 2
-	addqw	IMM (1), d1
-	jra	2f
-1:	tstb	d0
-	jne	2f
-	bclr	IMM (8), d0		| a tie: to even
-2:	lsrl	IMM (8), d0
-	subqw	IMM (1), d1		| the leading bit adds 1 to the exponent
-	swap	d1
-	clrw	d1
-	lsll	IMM (7), d1
-	addl	d1, d0
-	rts
+	pack_float
 #endif /* L_amigaos_floatsisf */
 
 #ifdef L_amigaos_fixdfsi
@@ -1974,3 +1981,291 @@ Ltrunc_small:
 	moveml	sp@+, d2-d3
 	jra	Ltrunc_sign
 #endif /* L_amigaos_truncdfsf2 */
+
+/* The conversions between long long, floats and doubles.  The long long is in
+   d0 and d1, high long first.  */
+
+/* Shift d0:d1, with d0 not 0, left until bit 63 is set, and subtract the
+   number of bits from a0.  Changes d2 and d3.  */
+	.macro	normalize64
+	moveq	IMM (0), d2
+	normalize d2
+	addw	d2, a0
+	negw	d2
+	movel	d1, d3
+	lsll	d2, d1
+	negw	d2
+	addw	IMM (32), d2
+	lsrl	d2, d3			| by 32, to 0, if there was nothing to shift
+	orl	d3, d0
+	.endm
+
+#ifdef L_amigaos_floatdidf
+/* a0 = the sign and the exponent of bit 63.  A number of up to 32 bits takes
+   the conversion of unsigned long, which is exact.  */
+	function "_d0@__floatdidf"
+	tstl	d0
+	jpl	Lfloatdidf_unsigned
+	negl	d1
+	negxl	d0
+	tstl	d0
+	jne	1f
+	movel	d1, d0
+	jsr	"@__floatunsidf"
+	bset	IMM (31), d0
+	rts
+1:	movew	IMM (0x800 + 0x3ff + 63), a0
+	jra	Lfloatdidf_wide
+
+	function "_d0@__floatundidf"
+Lfloatdidf_unsigned:
+	tstl	d0
+	jne	1f
+	movel	d1, d0
+	jmp	"@__floatunsidf"
+1:	movew	IMM (0x3ff + 63), a0
+Lfloatdidf_wide:
+	movel	d2, a1
+	movel	d3, sp@-
+	normalize64
+	moveq	IMM (0), d2		| 53 bits stay, 11 are rounded off
+	addl	IMM (0x400), d1
+	addxl	d2, d0
+	jcc	1f
+	bset	IMM (31), d0		| rounded up to the next power of 2
+	addqw	IMM (1), a0
+1:	movew	d1, d3
+	andw	IMM (0x7ff), d3
+	jne	2f
+	bclr	IMM (11), d1		| a tie: to even
+2:	lsrl	IMM (8), d1
+	lsrl	IMM (3), d1
+	movel	d0, d3
+	swap	d3
+	clrw	d3
+	lsll	IMM (5), d3
+	orl	d3, d1			| the low long: 11 bits of d0, 21 of d1
+	lsrl	IMM (8), d0
+	lsrl	IMM (3), d0
+	movew	a0, d2
+	subqw	IMM (1), d2		| the leading bit adds 1 to the exponent
+	lslw	IMM (4), d2
+	swap	d2
+	clrw	d2
+	addl	d2, d0
+	movel	sp@+, d3
+	movel	a1, d2
+	rts
+#endif /* L_amigaos_floatdidf */
+
+#ifdef L_amigaos_floatdisf
+/* The same for a float, which keeps 24 bits.  Of the 40 that are rounded
+   off, the last 32 only matter if they aren't all 0.  */
+	function "_d0@__floatdisf"
+	tstl	d0
+	jpl	Lfloatdisf_unsigned
+	negl	d1
+	negxl	d0
+	tstl	d0
+	jne	1f
+	movel	d1, d0
+	jsr	"@__floatunsisf"
+	bset	IMM (31), d0
+	rts
+1:	movew	IMM (0x100 + 0x7f + 63), a0
+	jra	Lfloatdisf_wide
+
+	function "_d0@__floatundisf"
+Lfloatdisf_unsigned:
+	tstl	d0
+	jne	1f
+	movel	d1, d0
+	jmp	"@__floatunsisf"
+1:	movew	IMM (0x7f + 63), a0
+Lfloatdisf_wide:
+	movel	d2, a1
+	movel	d3, sp@-
+	normalize64
+	movel	sp@+, d3
+	movel	a1, d2
+	tstl	d1
+	jeq	1f
+	orb	IMM (1), d0
+1:	movew	a0, d1
+	pack_float
+#endif /* L_amigaos_floatdisf */
+
+#ifdef L_amigaos_fixdfdi
+/* They truncate, and treat a number out of range as the conversions to long
+   do.  */
+	function "_d0@__fixunsdfdi"
+	tstl	d0
+	jmi	Lfixdfdi
+	cmpl	IMM (0x43e00000), d0
+	jcs	Lfixdfdi		| less than 2^63
+	cmpl	IMM (0x43f00000), d0
+	jcc	1f
+	lsll	IMM (8), d0		| the mantissa, shifted left by 11
+	lsll	IMM (3), d0
+	bset	IMM (31), d0
+	movel	d1, a0
+	swap	d1
+	lsrw	IMM (5), d1
+	orw	d1, d0
+	movel	a0, d1
+	lsll	IMM (8), d1
+	lsll	IMM (3), d1
+	rts
+1:	moveq	IMM (-1), d0
+	moveq	IMM (-1), d1
+	rts
+
+/* a0 = the high long, for the sign.  d0:d1 = the mantissa, of 53 bits, which
+   is shifted right by 52 - exponent, or left.  */
+	function "_d0@__fixdfdi"
+Lfixdfdi:
+	movel	d0, a0
+	movel	d2, a1
+	swap	d0
+	movew	d0, d2
+	andw	IMM (15), d0
+	orw	IMM (16), d0
+	swap	d0
+	andw	IMM (0x7ff0), d2
+	subw	IMM (0x3ff0), d2
+	jcs	Lfixdfdi_zero		| less than 1
+	lsrw	IMM (4), d2
+	subw	IMM (52), d2
+	jgt	Lfixdfdi_large
+	negw	d2
+	cmpw	IMM (32), d2
+	jcs	1f
+	subw	IMM (32), d2		| less than 2^21: the high long is 0
+	movel	d0, d1
+	lsrl	d2, d1
+	moveq	IMM (0), d0
+	jra	Lfixdfdi_sign
+1:	movel	d3, sp@-
+	movel	d0, d3
+	lsrl	d2, d0
+	lsrl	d2, d1
+	negw	d2
+	addw	IMM (32), d2
+	lsll	d2, d3			| by 32, to 0, if the exponent is 52
+	orl	d3, d1
+	movel	sp@+, d3
+Lfixdfdi_sign:
+	movel	a0, d2
+	jpl	1f
+	negl	d1
+	negxl	d0
+1:	movel	a1, d2
+	rts
+Lfixdfdi_large:				| 2^53 or more
+	cmpw	IMM (11), d2
+	jcc	Lfixdfdi_overflow
+	movel	d3, sp@-
+	movel	d1, d3
+	lsll	d2, d0
+	lsll	d2, d1
+	negw	d2
+	addw	IMM (32), d2
+	lsrl	d2, d3
+	orl	d3, d0
+	movel	sp@+, d3
+	jra	Lfixdfdi_sign
+Lfixdfdi_overflow:
+	movel	a1, d2
+	movel	a0, d0
+	jmi	1f
+	movel	IMM (0x7fffffff), d0
+	moveq	IMM (-1), d1
+	rts
+1:	movel	IMM (0x80000000), d0
+	moveq	IMM (0), d1
+	rts
+Lfixdfdi_zero:
+	movel	a1, d2
+	moveq	IMM (0), d0
+	moveq	IMM (0), d1
+	rts
+#endif /* L_amigaos_fixdfdi */
+
+#ifdef L_amigaos_fixsfdi
+/* As the ones for doubles.  */
+	function "_d0@__fixunssfdi"
+	tstl	d0
+	jmi	Lfixsfdi
+	cmpl	IMM (0x5f000000), d0
+	jcs	Lfixsfdi		| less than 2^63
+	cmpl	IMM (0x5f800000), d0
+	jcc	1f
+	lsll	IMM (8), d0
+	bset	IMM (31), d0
+	moveq	IMM (0), d1
+	rts
+1:	moveq	IMM (-1), d0
+	moveq	IMM (-1), d1
+	rts
+
+/* a0 = the float, for the sign.  d0 = the mantissa, of 24 bits, which is
+   shifted right by 23 - exponent, or left.  */
+	function "_d0@__fixsfdi"
+Lfixsfdi:
+	movel	d0, a0
+	swap	d0
+	movew	d0, d1
+	andw	IMM (0x7f), d0
+	orw	IMM (0x80), d0
+	swap	d0
+	andw	IMM (0x7f80), d1
+	subw	IMM (0x3f80), d1
+	jcs	Lfixsfdi_zero		| less than 1
+	lsrw	IMM (7), d1
+	subw	IMM (23), d1
+	jgt	Lfixsfdi_large
+	negw	d1
+	lsrl	d1, d0
+	movel	a0, d1
+	jpl	1f
+	negl	d0
+1:	movel	d0, d1
+	addl	d0, d0
+	subxl	d0, d0			| the high long is the sign
+	rts
+Lfixsfdi_large:				| 2^24 or more
+	cmpw	IMM (40), d1
+	jcc	Lfixsfdi_overflow
+	movel	d2, a1
+	movew	d1, d2
+	movel	d0, d1
+	cmpw	IMM (32), d2
+	jcs	1f
+	subw	IMM (32), d2		| 2^55 or more: the low long is 0
+	lsll	d2, d0
+	moveq	IMM (0), d1
+	jra	2f
+1:	lsll	d2, d1
+	negw	d2
+	addw	IMM (32), d2
+	lsrl	d2, d0
+2:	movel	a0, d2
+	jpl	3f
+	negl	d1
+	negxl	d0
+3:	movel	a1, d2
+	rts
+Lfixsfdi_overflow:
+	movel	a0, d0
+	jmi	1f
+	movel	IMM (0x7fffffff), d0
+	moveq	IMM (-1), d1
+	rts
+1:	movel	IMM (0x80000000), d0
+	moveq	IMM (0), d1
+	rts
+Lfixsfdi_zero:
+	moveq	IMM (0), d0
+	moveq	IMM (0), d1
+	rts
+#endif /* L_amigaos_fixsfdi */

@@ -9,7 +9,15 @@ LIB1ASMFUNCS = _amigaos_mulsi3 _amigaos_udivmodsi4 _amigaos_divmodsi4 \
 	_amigaos_adddf3 _amigaos_muldf3 _amigaos_divdf3 \
 	_amigaos_addsf3 _amigaos_mulsf3 _amigaos_divsf3 \
 	_amigaos_floatsidf _amigaos_floatsisf _amigaos_fixdfsi _amigaos_fixsfsi \
-	_amigaos_extendsfdf2 _amigaos_truncdfsf2
+	_amigaos_extendsfdf2 _amigaos_truncdfsf2 \
+	_amigaos_floatdidf _amigaos_floatdisf _amigaos_fixdfdi _amigaos_fixsfdi
+
+# With the 68881, gcc calls libgcc2.c's conversions of long long, which use it.
+# Without, it calls only the ones above.
+ifeq (,$(findstring __HAVE_68881__,$(shell $(gcc_compile_bare) -dM -E - </dev/null)))
+LIB2FUNCS_EXCLUDE += _floatdidf _floatdisf _floatundidf _floatundisf \
+	_fixdfdi _fixsfdi _fixunsdfdi _fixunssfdi
+endif
 
 # Whether the arithmetic can use an FPU.
 LIB2ADD += $(srcdir)/config/m68k/amigaos-fpu.c
