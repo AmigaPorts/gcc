@@ -194,12 +194,19 @@ amigaos_mangle_decl_assembler_name (tree decl, tree id)
   return id;
 }
 
-/* With the 68881, libgcc's __floatdidf and __floatundidf return the exact
-   integer in fp0, in extended precision.  With -fexcess-precision=standard
-   a long long converted to double has to be rounded to double, so their
-   _rounded versions store and reload it.  The conversions to float already
-   round.  The _rounded functions are in the 68020 multilibs with the 68881,
-   the only ones a program with the 68881 links: t-amigaos has none for the
+/* The libcalls that convert between long long and floats or doubles.
+
+   Without the 68881 they are libgcc's assembly functions, which take the
+   long long, float or double in d0, or d0/d1.  The vasm target does not
+   link libgcc, and keeps the functions with stack arguments.
+
+   With the 68881 they are libgcc's C functions, with stack arguments.
+   __floatdidf and __floatundidf return the exact integer in fp0, in
+   extended precision.  With -fexcess-precision=standard a long long
+   converted to double has to be rounded to double, so their _rounded
+   versions store and reload it.  The conversions to float already round.
+   The _rounded functions are in the 68020 multilibs with the 68881, the
+   only ones a program with the 68881 links: t-amigaos has none for the
    68000, and gas takes no FPU instruction for it.  Only the testsuite gets
    -m68000 -m68881, adding -m68000 to a board's -m68020-60 -m68881, and the
    driver then links those multilibs.
@@ -207,17 +214,25 @@ amigaos_mangle_decl_assembler_name (tree decl, tree id)
    The flags are per function: lto1 defaults to -fexcess-precision=fast
    while the functions keep the standard that -std=c11 implied, and the
    optimize attribute can change either.  So the libcalls are chosen when
-   the current function changes, not once at init.  -1 means not chosen
-   since the libcalls were last reset, -2 that they don't exist yet.  */
+   the current function changes, not once at init.  */
 
-static int amigaos_floatdidf_rounded = -2;
+enum
+{
+  DI_CONV_NO_LIBCALLS = -2,	/* the libcalls don't exist yet */
+  DI_CONV_NOT_CHOSEN = -1,	/* since the libcalls were last reset */
+  DI_CONV_REGS,
+  DI_CONV_68881,
+  DI_CONV_68881_ROUNDED
+};
+
+static int amigaos_di_conv = DI_CONV_NO_LIBCALLS;
 
 /* TARGET_INIT_LIBFUNCS.  */
 
 void
 amigaos_init_libfuncs (void)
 {
-  amigaos_floatdidf_rounded = -1;
+  amigaos_di_conv = DI_CONV_NOT_CHOSEN;
 
   /* The integer helpers take their arguments in registers, 32-bit ones in
      d0 and d1 and 64-bit ones in d0/d1 and a0/a1.  They have the names
@@ -311,18 +326,42 @@ amigaos_expand_divmod_libfunc (rtx libfunc, machine_mode mode, rtx op0,
 void
 amigaos_set_current_function (tree)
 {
-  int rounded = (TARGET_68881
-		 && flag_excess_precision == EXCESS_PRECISION_STANDARD
-		 && !flag_unsafe_math_optimizations);
+  int conv = DI_CONV_68881;
 
-  if (amigaos_floatdidf_rounded == -2
-      || rounded == amigaos_floatdidf_rounded)
+  if (!TARGET_68881)
+    {
+#ifndef TARGET_AMIGAOS_VASM
+      conv = DI_CONV_REGS;
+#endif
+    }
+  else if (flag_excess_precision == EXCESS_PRECISION_STANDARD
+	   && !flag_unsafe_math_optimizations)
+    conv = DI_CONV_68881_ROUNDED;
+
+  if (amigaos_di_conv == DI_CONV_NO_LIBCALLS || conv == amigaos_di_conv)
     return;
-  amigaos_floatdidf_rounded = rounded;
+  amigaos_di_conv = conv;
+
+  bool regs = conv == DI_CONV_REGS;
+  bool rounded = conv == DI_CONV_68881_ROUNDED;
   set_conv_libfunc (sfloat_optab, DFmode, DImode,
-		    rounded ? "__floatdidf_rounded" : "__floatdidf");
+		    regs ? "_d0@__floatdidf"
+		    : rounded ? "__floatdidf_rounded" : "__floatdidf");
   set_conv_libfunc (ufloat_optab, DFmode, DImode,
-		    rounded ? "__floatundidf_rounded" : "__floatundidf");
+		    regs ? "_d0@__floatundidf"
+		    : rounded ? "__floatundidf_rounded" : "__floatundidf");
+  set_conv_libfunc (sfloat_optab, SFmode, DImode,
+		    regs ? "_d0@__floatdisf" : "__floatdisf");
+  set_conv_libfunc (ufloat_optab, SFmode, DImode,
+		    regs ? "_d0@__floatundisf" : "__floatundisf");
+  set_conv_libfunc (sfix_optab, DImode, DFmode,
+		    regs ? "_d0@__fixdfdi" : "__fixdfdi");
+  set_conv_libfunc (ufix_optab, DImode, DFmode,
+		    regs ? "_d0@__fixunsdfdi" : "__fixunsdfdi");
+  set_conv_libfunc (sfix_optab, DImode, SFmode,
+		    regs ? "_d0@__fixsfdi" : "__fixsfdi");
+  set_conv_libfunc (ufix_optab, DImode, SFmode,
+		    regs ? "_d0@__fixunssfdi" : "__fixunssfdi");
 }
 
 /* TARGET_LIBC_HAS_FUNCTION.  The sin and cos of the same argument become
