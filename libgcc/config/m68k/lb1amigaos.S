@@ -1,5 +1,5 @@
 /* The 68000's 32-bit multiply and divide helpers, the 64-bit ones and shifts,
-   and the soft-float compares, for AmigaOS.
+   the bit counts, and the soft-float compares, for AmigaOS.
    Copyright (C) 2026 Free Software Foundation, Inc.
 
 This file is part of GCC.
@@ -667,6 +667,250 @@ SYM (__muldi3):
 	movel	a1, d2
 	rts
 #endif /* L_lshrdi3 */
+
+/* The bit counts.  X is in d0, or d0:d1, and the result in d0.  From the
+   68020 on, gcc counts the leading and trailing zeros of 32 bits inline.  */
+
+#ifdef L_amigaos_clzsi2
+/* The number of 0 bits above the first 1: 32 for 0, and 64.  */
+	.text
+	.globl	"_d0@__clzdi2"
+	.weak	"_d0@__clzdi2"
+"_d0@__clzdi2":
+	tstl	d0
+	jne	Lclz
+	movel	d1, d0
+	jbsr	Lclz
+	moveq	IMM (32), d1
+	addl	d1, d0
+	rts
+
+	.globl	"@__clzsi2"
+	.weak	"@__clzsi2"
+"@__clzsi2":
+Lclz:
+#ifdef __mc68020__
+	bfffo	d0{IMM (0):IMM (32)}, d0
+	rts
+#else
+	moveq	IMM (0), d1
+	cmpl	IMM (0x10000), d0
+	jcc	1f
+	swap	d0
+	moveq	IMM (16), d1
+1:	cmpl	IMM (0x1000000), d0
+	jcc	2f
+	lsll	IMM (8), d0
+	addqw	IMM (8), d1
+2:	cmpl	IMM (0x10000000), d0
+	jcc	3f
+	lsll	IMM (4), d0
+	addqw	IMM (4), d1
+3:	cmpl	IMM (0x40000000), d0
+	jcc	4f
+	lsll	IMM (2), d0
+	addqw	IMM (2), d1
+4:	tstl	d0
+	jmi	5f
+	addqw	IMM (1), d1
+	addl	d0, d0
+	jmi	5f
+	addqw	IMM (1), d1	| X is 0
+5:	movel	d1, d0
+	rts
+#endif
+#endif /* L_amigaos_clzsi2 */
+
+#ifdef L_amigaos_ctzsi2
+/* The number of 0 bits below the last 1, and 1 more for ffs, which gives 0
+   for 0.  They add the zeros of the 32 bits in d0 to the count in d1.  */
+	.text
+	.globl	"_d0@__ffsdi2"
+	.weak	"_d0@__ffsdi2"
+"_d0@__ffsdi2":
+	tstl	d1
+	jeq	1f
+	movel	d1, d0
+	moveq	IMM (1), d1
+	jra	Lctz
+1:	moveq	IMM (33), d1
+	tstl	d0
+	jne	Lctz
+	rts
+
+	.globl	"_d0@__ctzdi2"
+	.weak	"_d0@__ctzdi2"
+"_d0@__ctzdi2":
+	tstl	d1
+	jeq	1f
+	movel	d1, d0
+	moveq	IMM (0), d1
+	jra	Lctz
+1:	moveq	IMM (32), d1
+	jra	Lctz
+
+	.globl	"@__ffssi2"
+	.weak	"@__ffssi2"
+"@__ffssi2":
+	moveq	IMM (1), d1
+	tstl	d0
+	jne	Lctz
+	rts
+
+	.globl	"@__ctzsi2"
+	.weak	"@__ctzsi2"
+"@__ctzsi2":
+	moveq	IMM (0), d1
+Lctz:
+#ifdef __mc68020__
+	movel	d1, a0
+	movel	d0, d1
+	negl	d1
+	andl	d1, d0		| only the last 1: 31 - count zeros above it
+	bfffo	d0{IMM (0):IMM (32)}, d0
+	moveq	IMM (31), d1
+	subl	d0, d1
+	movel	d1, d0
+	addl	a0, d0
+	rts
+#else
+	tstw	d0
+	jne	1f
+	swap	d0
+	addw	IMM (16), d1
+1:	tstb	d0
+	jne	2f
+	lsrw	IMM (8), d0
+	addqw	IMM (8), d1
+2:	movel	d2, a0
+	moveq	IMM (15), d2
+	andb	d0, d2
+	jne	3f
+	lsrb	IMM (4), d0
+	addqw	IMM (4), d1
+3:	moveq	IMM (3), d2
+	andb	d0, d2
+	jne	4f
+	lsrb	IMM (2), d0
+	addqw	IMM (2), d1
+4:	btst	IMM (0), d0
+	jne	5f
+	addqw	IMM (1), d1
+5:	movel	a0, d2
+	movel	d1, d0
+	rts
+#endif
+#endif /* L_amigaos_ctzsi2 */
+
+#ifdef L_amigaos_clrsbsi2
+/* The number of bits below the sign that are equal to it: the zeros above
+   the first bit that differs, without the sign.  */
+	.text
+	.globl	"_d0@__clrsbdi2"
+	.weak	"_d0@__clrsbdi2"
+"_d0@__clrsbdi2":
+	tstl	d0
+	jpl	1f
+	notl	d0
+	notl	d1
+1:	jsr	"_d0@__clzdi2"
+	subql	IMM (1), d0
+	rts
+
+	.globl	"@__clrsbsi2"
+	.weak	"@__clrsbsi2"
+"@__clrsbsi2":
+	tstl	d0
+	jpl	1f
+	notl	d0
+1:	jsr	"@__clzsi2"
+	subql	IMM (1), d0
+	rts
+#endif /* L_amigaos_clrsbsi2 */
+
+/* The number of 1 bits: the sums of 2, 4 and 8 bits, side by side, and then
+   of the four bytes.  */
+
+/* d0 = the number of 1 bits in each byte of d0.  Changes d1.  */
+	.macro	count_bytes
+	movel	d0, d1
+	lsrl	IMM (1), d1
+	andl	IMM (0x55555555), d1
+	subl	d1, d0
+	movel	d0, d1
+	lsrl	IMM (2), d1
+	andl	IMM (0x33333333), d0
+	andl	IMM (0x33333333), d1
+	addl	d1, d0
+	movel	d0, d1
+	lsrl	IMM (4), d1
+	addl	d1, d0
+	andl	IMM (0x0f0f0f0f), d0
+	.endm
+
+/* d0 = the sum of the four bytes of d0, each up to 16.  Changes d1.  */
+	.macro	sum_bytes
+	movel	d0, d1
+	swap	d1
+	addw	d1, d0
+	movew	d0, d1
+	lsrw	IMM (8), d1
+	addw	d1, d0
+	moveq	IMM (0x7f), d1
+	andl	d1, d0
+	.endm
+
+#ifdef L_amigaos_popcountsi2
+	.text
+	.globl	"@__popcountsi2"
+	.weak	"@__popcountsi2"
+"@__popcountsi2":
+	count_bytes
+	sum_bytes
+	rts
+#endif /* L_amigaos_popcountsi2 */
+
+#ifdef L_amigaos_popcountdi2
+	.text
+	.globl	"_d0@__popcountdi2"
+	.weak	"_d0@__popcountdi2"
+"_d0@__popcountdi2":
+	movel	d1, a0
+	count_bytes
+	exg	d0, a0
+	count_bytes
+	addl	a0, d0
+	sum_bytes
+	rts
+#endif /* L_amigaos_popcountdi2 */
+
+#ifdef L_amigaos_paritysi2
+/* 1 if the number of 1 bits is odd.  The exclusive or of the halves has the
+   parity of the whole, down to 4 bits, which index a table of 16 bits.  */
+	.text
+	.globl	"_d0@__paritydi2"
+	.weak	"_d0@__paritydi2"
+"_d0@__paritydi2":
+	eorl	d1, d0
+	.globl	"@__paritysi2"
+	.weak	"@__paritysi2"
+"@__paritysi2":
+	movel	d0, d1
+	swap	d1
+	eorw	d1, d0
+	movew	d0, d1
+	lsrw	IMM (8), d1
+	eorb	d1, d0
+	moveb	d0, d1
+	lsrb	IMM (4), d1
+	eorb	d1, d0
+	andw	IMM (15), d0
+	movew	IMM (0x6996), d1
+	lsrw	d0, d1
+	moveq	IMM (1), d0
+	andl	d1, d0
+	rts
+#endif /* L_amigaos_paritysi2 */
 
 /* The soft-float compares.  They compare the operands as integers; the ones
    in lb1sf68.S call __cmpdf2_internal, which links the soft-float arithmetic

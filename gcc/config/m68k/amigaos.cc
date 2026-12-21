@@ -264,6 +264,20 @@ amigaos_init_libfuncs (void)
   set_optab_libfunc (ashr_optab, DImode, "_d0a0@__ashrdi3");
   set_optab_libfunc (lshr_optab, DImode, "_d0a0@__lshrdi3");
 
+  /* The bit counts take their argument in d0, or d0/d1.  */
+  set_optab_libfunc (clz_optab, SImode, "@__clzsi2");
+  set_optab_libfunc (ctz_optab, SImode, "@__ctzsi2");
+  set_optab_libfunc (ffs_optab, SImode, "@__ffssi2");
+  set_optab_libfunc (clrsb_optab, SImode, "@__clrsbsi2");
+  set_optab_libfunc (popcount_optab, SImode, "@__popcountsi2");
+  set_optab_libfunc (parity_optab, SImode, "@__paritysi2");
+  set_optab_libfunc (clz_optab, DImode, "_d0@__clzdi2");
+  set_optab_libfunc (ctz_optab, DImode, "_d0@__ctzdi2");
+  set_optab_libfunc (ffs_optab, DImode, "_d0@__ffsdi2");
+  set_optab_libfunc (clrsb_optab, DImode, "_d0@__clrsbdi2");
+  set_optab_libfunc (popcount_optab, DImode, "_d0@__popcountdi2");
+  set_optab_libfunc (parity_optab, DImode, "_d0@__paritydi2");
+
   /* The soft-float compares take floats in d0 and d1, and doubles in d0/d1
      and a0/a1.  Without a function for > and >=, prepare_float_lib_cmp swaps
      the operands and calls the function for < and <=.  */
