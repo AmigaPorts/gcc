@@ -3,7 +3,15 @@
    outgoing arguments, with rethrow and destructors.  */
 /* { dg-do run } */
 /* { dg-options "-O2 -fomit-frame-pointer -fexceptions -fno-shrink-wrap-separate -fdump-rtl-reload-details" } */
+/* { dg-additional-options "-mno-accumulate-outgoing-args" { target ia32 } } */
 /* { dg-final { scan-rtl-dump "Outgoing arguments at call" "reload" { target { m68k*-*-* || ia32 } } } } */
+
+/* Check the frame-to-stack elimination in middle itself.  A later
+   rejection in any block would leave a negative entry in its table.
+   The frame register is 13 on AmigaOS, 14 on other m68k and 19 on
+   ia32.  Stop at the next double semicolon in the dump.  */
+/* { dg-final { scan-rtl-dump {;; Function middle ([^;]|;[^;])*Can eliminate (1[34] to 15|19 to 7) } "reload" { target { m68k*-*-* || ia32 } } } } */
+/* { dg-final { scan-rtl-dump-not {;; Function middle ([^;]|;[^;])*Can't eliminate (1[34] to 15|19 to 7) } "reload" { target { m68k*-*-* || ia32 } } } } */
 
 static int live, destroyed, seen;
 struct guard
