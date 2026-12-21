@@ -964,6 +964,25 @@ m68k_optimization_defaults (void)
     flag_rename_registers
       = flag_unroll_loops || (optimize >= 2 && TARGET_68020);
 
+  /* On the 68000 at -O2, keep early inlining but limit later growth
+     for functions not declared inline.  An automatic limit of 5 saves
+     1.9% of Benchwork text with little change in run time.  Going to
+     zero saves only another 0.2% and slows down ftgrays.
+
+     -finline-limit sets both limits to the same value without marking
+     either parameter as explicit.  Respect that setting too.  */
+  if (TUNE_68000
+      && !OPTION_SET_P (param_max_inline_insns_auto)
+      && !OPTION_SET_P (param_max_inline_insns_single)
+      && param_max_inline_insns_auto != param_max_inline_insns_single)
+    {
+      if (optimize == 2 && !optimize_size)
+	param_max_inline_insns_auto = 5;
+      else if (param_max_inline_insns_auto == 5)
+	param_max_inline_insns_auto
+	  = global_options_init.x_param_max_inline_insns_auto;
+    }
+
   /* A call costs the 68k much more than the few instructions that the
      default early-inlining limit allows: the arguments go through memory
      and the callee saves its own registers.  Inline larger callees early,
