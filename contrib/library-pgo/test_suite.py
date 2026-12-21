@@ -44,7 +44,18 @@ class SuiteTests(unittest.TestCase):
         command.return_value = "x: COUNTERS arcs 2 counts\nx:    0: 0 5\n"
         run.check_profile(path, "dump")
 
+
 class SelectionTests(unittest.TestCase):
+    def test_timer(self):
+        from selective import check_timer
+
+        line = "case=records repeat=1 hz=715909 ticks="
+        check_timer(line + "0000000100000000\n")
+        for result in (line + "0000000000000000", line + "0123",
+                       line.replace("715909", "0") + "0000000000000001"):
+            with self.assertRaises(RuntimeError):
+                check_timer(result)
+
     def test_both_controls_and_size(self):
         from selective import assess
 

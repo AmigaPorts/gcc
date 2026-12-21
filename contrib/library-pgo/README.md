@@ -117,8 +117,8 @@ collisions and the empty-counter rejection path.
 ## Selective archive experiment
 
 Keep this separate from the toolchain build. One runtime-level candidate
-list in selective.py applies to both CPUs. Measure the candidate on each
-target before opting in. Nothing is installed or enabled by default.
+list in selective.py applies to all selected CPUs. Measure the candidate
+on each target before opting in. Nothing is installed or enabled by default.
 
 ```sh
 make selective RUNTIME=libnix CPU=68000 SELECT_OUT=../../../trial-nix
@@ -151,4 +151,44 @@ one CPU flag and the flat soft-float ABI. It uses an absolute library
 path. Keep the directory in place and regenerate after any toolchain
 change. Omit the specs flag to use the installed runtime again. The
 68040 build is CPU-specific even when GCC shares the installed archive
-with other 68020-class CPUs. Hardware validation is still pending.
+with other 68020-class CPUs.
+
+### Hardware timing
+
+Add `--hardware` to the selective command. For example, from this directory:
+
+```sh
+python3 -B selective.py libnix ../../../libnix --cpu 68020-60 --hardware --out ../../../trial-nix
+```
+
+Selective builds accept `68000`, `68020-60`, `68040` and `68060`. The
+shared `-m68020-60` target trains and validates on the volamos 68040
+model. The others use the named CPU. See `cpu` and `model` in
+`comparison.json`. Only use binaries compatible with the physical CPU.
+The timer needs timer.device with ReadEClock (V36 or later), even for
+nix13. Never install the staged archives over a shared multilib.
+
+This option leaves the cycle comparison on the original `app-*` binaries.
+It also links `time-stock`, `time-baseline` and `time-optimized` from
+the same driver object with its entry point renamed. Each gets a records
+smoke test under volamos. The timer builds and `fixtures/` are available
+even if the emulator filter withholds the specs file (exit 2).
+
+1. Use a new scratch directory on the Amiga RAM disk. Copy the three
+   `app-*` and three `time-*` programs there. Do not run `generate`.
+2. Copy `fixtures/records.in` there as `input`. Run `app-stock records`.
+   Compare `output` byte for byte with `fixtures/records.expected` before
+   running the next program. Repeat for baseline and optimized, and for
+   chars, lines, small and large with the corresponding fixtures. Stop on
+   a nonzero exit or a mismatch. Every invocation overwrites `output`.
+3. Restore the desired input and run, for example, `time-stock records 3`.
+   Use the same count (1 to 1000) in all three arms. Each launch warms up
+   once, then times that many complete passes, including reopening the
+   input and flushing and closing the output. The final pass leaves its
+   output for verification. No console output or transfers are timed.
+4. Read `hz` and `repeat` as decimal and `ticks` as one 64-bit hexadecimal
+   value. Milliseconds per pass are `1000 * int(ticks, 16) / hz / repeat`.
+   Reject failed commands and incomplete timer lines. Rotate all six
+   permutations of the three arms twice for twelve samples per arm.
+   Compare medians and spread against both controls. Report normal
+   executable sizes using `app-*`, excluding the timer.

@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 
 import recipes
@@ -43,12 +44,23 @@ def exports(directory, member):
     return {tuple(line.split()[-2:]) for line in text.splitlines() if line.strip()}
 
 
-def stage(runtime, root, cpu, work, opt):
+def check_timer(text):
+    """Smoke-test one batch under volamos without using its elapsed time."""
+    match = re.fullmatch(r"case=records repeat=1 hz=([1-9][0-9]*) ticks=([0-9a-fA-F]{16})",
+                         text.strip())
+    if not match or not int(match[2], 16):
+        raise RuntimeError("Invalid EClock result: " + text[:200])
+
+
+def stage(runtime, root, cpu, work, opt, hardware=False):
     if any(c.isspace() or c in "%{}*" for c in work.as_posix()):
         raise ValueError("Use a simple output path without whitespace or GCC specs metacharacters")
     work.mkdir()
     suite = next(s for s in recipes.suites({runtime: root.resolve()}) if s.group == "stdio")
     cc = ["m68k-amigaos-gcc", "-mcrt=" + suite.crt, "-m" + cpu, "-" + opt]
+    # -m68020-60 is a compiler target, not a volamos CPU.
+    model = "68040" if cpu == "68020-60" else cpu
+    cpu_spec = "m68020-60" if cpu == "68020-60" else "mcpu=" + cpu
     ar = "m68k-amigaos-ar"
     archive = "libnix.a" if suite.crt.startswith("nix") else "libc.a"
     installed = Path(command([*cc, "-print-file-name=" + archive], work).strip()).resolve(strict=True)
@@ -66,23 +78,27 @@ def stage(runtime, root, cpu, work, opt):
         # The floating-point formatters come from libm and are a separate variant.
         source_flags.remove("-DFLOATING_POINT_SUPPORT")
         source_flags.extend(["-DUSE_64_BIT_INTS", "-fno-builtin", "-fno-common", "-fno-unroll-loops", "-fno-peel-loops"])
-        if cpu == "68040":
+        if cpu != "68000":
             source_flags.append("-DM68020")
     if suite.crt.startswith("nix"):
         source_flags.extend(["-fno-builtin", "-fno-tree-loop-distribute-patterns"])
     profile = "-fprofile-prefix-path=" + str(work)
 
-    def execute(binary, case):
+    def execute(binary, case, timed=False):
         data, expected = stdio_cases.fixture(case)
         (work / "input").write_bytes(data)
         output = work / "output"
         output.unlink(missing_ok=True)
-        report = binary + "-" + case + ".json"
-        command(["volamos", "--cpu", cpu, "--clock-mhz", "7", "--report-json",
-                 report, binary, case], work)
+        if timed:
+            check_timer(command(["volamos", "--cpu", model, binary, case, "1"], work))
+        else:
+            report = binary + "-" + case + ".json"
+            command(["volamos", "--cpu", model, "--clock-mhz", "7", "--report-json",
+                     report, binary, case], work)
         if output.read_bytes() != expected:
             raise RuntimeError(f"{binary}/{case} output mismatch")
-        return json.loads((work / report).read_text())["clock"]
+        if not timed:
+            return json.loads((work / report).read_text())["clock"]
 
     # Compile with real names. Rename only the training link's references
     # after instrumentation so that gcov has independent file operations.
@@ -121,27 +137,48 @@ def stage(runtime, root, cpu, work, opt):
         (dest / "check.specs").write_text(
             "%rename link original_link\n\n*link:\n"
             f"%{{!mcrt={suite.crt}:%ePGO requires -mcrt={suite.crt}}} "
-            f"%{{!mcpu={cpu}:%ePGO requires -m{cpu}}} "
+            f"%{{!{cpu_spec}:%ePGO requires -m{cpu}}} "
             "%{fbaserel*|m68881|mhard-float:%ePGO requires flat soft-float ABI} "
             "-L" + dest.as_posix() + " %(original_link)\n\n")
         return ["-specs=" + str(dest / "check.specs")]
 
     links = {"stock": [], "baseline": build("baseline", []),
              "optimized": build("optimized", [profile, "-fprofile-use=prof", "-Werror=missing-profile"])}
-    results = {}
-    for label, specs in links.items():
-        binary = "app-" + label
-        command([*cc, *specs, "-Wl,-Map," + label + ".map", "-s", "-o", binary,
-                 "driver.o"], work)
-        link_map = (work / (label + ".map")).read_text().replace("\\", "/")
+
+    def link(label, binary, map_name, *objects):
+        specs = links[label]
+        command([*cc, *specs, "-Wl,-Map," + map_name, "-s", "-o", binary,
+                 *objects], work)
+        link_map = (work / map_name).read_text().replace("\\", "/")
         if specs:
             for member in selected:
                 if (work / label / archive).as_posix() + "(" + member + ")" not in link_map:
                     raise RuntimeError("Linker did not select " + member)
+
+    results = {}
+    for label in links:
+        binary = "app-" + label
+        link(label, binary, label + ".map", "driver.o")
         results[label] = {"bytes": (work / binary).stat().st_size,
                           "cases": {case: execute(binary, case) for case in stdio_cases.CASES}}
+    if hardware:
+        # Keep the measured driver identical to the one validated above.
+        command(["m68k-amigaos-objcopy", "--redefine-sym", "_main=_pgo_workload",
+                 "driver.o", "workload.o"], work)
+        command([*cc, "-c", recipes.HERE / "eclock.c",
+                 "-o", "eclock.o"], work)
+        for label in links:
+            link(label, "time-" + label, "time-" + label + ".map",
+                 "workload.o", "eclock.o")
+            execute("time-" + label, "records", timed=True)
+        fixtures = work / "fixtures"
+        fixtures.mkdir()
+        for case in stdio_cases.CASES:
+            data, expected = stdio_cases.fixture(case)
+            (fixtures / (case + ".in")).write_bytes(data)
+            (fixtures / (case + ".expected")).write_bytes(expected)
     rejected = assess(results)
-    (work / "comparison.json").write_text(json.dumps(dict(cpu=cpu, opt=opt, runtime=runtime,
+    (work / "comparison.json").write_text(json.dumps(dict(cpu=cpu, model=model, opt=opt, runtime=runtime,
         rejected=rejected, installed=str(installed), selected=selected, results=results), indent=2))
     if rejected:
         print("WITHHELD", ", ".join(rejected))
@@ -159,10 +196,12 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("runtime", choices=SELECT)
     p.add_argument("root", type=Path)
-    p.add_argument("--cpu", choices=["68000", "68040"], default="68000")
+    p.add_argument("--cpu", choices=["68000", "68020-60", "68040", "68060"], default="68000")
     p.add_argument("--opt", choices=["O2", "Os"])
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--hardware", action="store_true",
+                   help="also link AmigaOS EClock drivers and export validation fixtures")
     args = p.parse_args()
     opt = args.opt or ("Os" if args.runtime in ("libnix", "nix13") else "O2")
-    if not stage(args.runtime, args.root, args.cpu, args.out.resolve(), opt):
+    if not stage(args.runtime, args.root, args.cpu, args.out.resolve(), opt, args.hardware):
         raise SystemExit(2)
