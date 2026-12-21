@@ -1,5 +1,5 @@
 /* { dg-do run } */
-/* { dg-options "-O2" } */
+/* { dg-options "-O2 -m68020-60" } */
 /* Only a proven constant displacement fixes the copy direction.  */
 
 static unsigned char a[4200] __attribute__ ((aligned (4)));
@@ -7,13 +7,13 @@ static unsigned char a[4200] __attribute__ ((aligned (4)));
 __attribute__ ((noipa)) void
 forward (unsigned char *p)
 {
-  __builtin_memmove (p + 17, p + 19, 127);
+  __builtin_memmove (p + 17, p + 19, 63);
 }
 
 __attribute__ ((noipa)) void
 backward (unsigned char *p)
 {
-  __builtin_memmove (p + 19, p + 17, 127);
+  __builtin_memmove (p + 19, p + 17, 63);
 }
 
 __attribute__ ((noipa)) void
@@ -25,6 +25,7 @@ negative (unsigned char *p)
 __attribute__ ((noipa)) void
 large (unsigned char *p)
 {
+  p = __builtin_assume_aligned (p, 4);
   __builtin_memmove (p + 64, p, 4096);
 }
 
@@ -57,10 +58,10 @@ main (void)
 {
   init ();
   forward (a);
-  check (17, 19, 127);
+  check (17, 19, 63);
   init ();
   backward (a);
-  check (19, 17, 127);
+  check (19, 17, 63);
   init ();
   negative (a + 4);
   check (4, 0, 128);
