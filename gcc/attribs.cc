@@ -1847,6 +1847,21 @@ duplicate_one_attribute (tree *attrs, tree attr, const char *name)
     }
 }
 
+/* Return true if function type FNTYPE or the type of one of its parameters
+   has an attribute that affects type identity, such as a calling
+   convention.  */
+
+static bool
+fntype_identity_attributes_p (const_tree fntype)
+{
+  if (affects_type_identity_attributes (TYPE_ATTRIBUTES (fntype)))
+    return true;
+  for (const_tree arg = TYPE_ARG_TYPES (fntype); arg; arg = TREE_CHAIN (arg))
+    if (affects_type_identity_attributes (TYPE_ATTRIBUTES (TREE_VALUE (arg))))
+      return true;
+  return false;
+}
+
 /* Duplicate all attributes from user DECL to the corresponding
    builtin that should be propagated.  */
 
@@ -1854,9 +1869,26 @@ void
 copy_attributes_to_builtin (tree decl)
 {
   tree b = builtin_decl_explicit (DECL_FUNCTION_CODE (decl));
-  if (b)
-    duplicate_one_attribute (&DECL_ATTRIBUTES (b),
-			     DECL_ATTRIBUTES (decl), "omp declare simd");
+  if (!b)
+    return;
+  duplicate_one_attribute (&DECL_ATTRIBUTES (b),
+			   DECL_ATTRIBUTES (decl), "omp declare simd");
+
+  /* The calls that the compiler generates itself need the same calling
+     convention as those in the source, and the name that goes with it.
+     But a type-generic function such as isnan is expanded inline, for any
+     floating-point type: the double of a library's prototype would convert
+     a long double.  */
+  if (fntype_identity_attributes_p (TREE_TYPE (decl))
+      && !fntype_identity_attributes_p (TREE_TYPE (b))
+      && !lookup_attribute ("type generic", TYPE_ATTRIBUTES (TREE_TYPE (b))))
+    {
+      TREE_TYPE (b) = TREE_TYPE (decl);
+      tree name = DECL_ASSEMBLER_NAME (b);
+      SET_DECL_ASSEMBLER_NAME (b, targetm.mangle_decl_assembler_name (b,
+								      name));
+      SET_DECL_RTL (b, NULL);
+    }
 }
 
 #if TARGET_DLLIMPORT_DECL_ATTRIBUTES

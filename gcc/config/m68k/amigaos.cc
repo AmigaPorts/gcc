@@ -45,7 +45,9 @@
 #include "function.h"
 #include "stor-layout.h"
 #include "memmodel.h"
+#include "emit-rtl.h"
 #include "optabs.h"
+#include "cgraph.h"
 #include "config/m68k/amigaos.h"
 
 //#define MYDEBUG 1
@@ -164,8 +166,8 @@ amigaos_assemble_visibility (tree decl, int vis ATTRIBUTE_UNUSED)
    caller that disagrees with the definition fails to link instead of
    passing arguments where the callee does not look.  SAS/C names a
    __regargs function @foo; any other assignment becomes _<regs>@foo, such
-   as _d0a0d1@foo.  Calls to builtins use the stack whatever the options,
-   so a builtin keeps its name.  */
+   as _d0a0d1@foo.  -mregparm doesn't apply to built-in functions, so they
+   keep their names, except when declared with an explicit regparm.  */
 
 tree
 amigaos_mangle_decl_assembler_name (tree decl, tree id)
@@ -174,7 +176,8 @@ amigaos_mangle_decl_assembler_name (tree decl, tree id)
   char *regs;
 
   if (!flag_mangle_regparm || TREE_CODE (decl) != FUNCTION_DECL
-      || fndecl_built_in_p (decl))
+      || (fndecl_built_in_p (decl)
+	  && !m68k_explicit_regs_p (TREE_TYPE (decl))))
     return id;
   regs = m68k_fntype_arg_regs (TREE_TYPE (decl), &sas);
   if (!regs)
@@ -191,12 +194,19 @@ amigaos_mangle_decl_assembler_name (tree decl, tree id)
   return id;
 }
 
-/* With the 68881, libgcc's __floatdidf and __floatundidf return the exact
-   integer in fp0, in extended precision.  With -fexcess-precision=standard
-   a long long converted to double has to be rounded to double, so their
-   _rounded versions store and reload it.  The conversions to float already
-   round.  The _rounded functions are in the 68020 multilibs with the 68881,
-   the only ones a program with the 68881 links: t-amigaos has none for the
+/* The libcalls that convert between long long and floats or doubles.
+
+   Without the 68881 they are libgcc's assembly functions, which take the
+   long long, float or double in d0, or d0/d1.  The vasm target does not
+   link libgcc, and keeps the functions with stack arguments.
+
+   With the 68881 they are libgcc's C functions, with stack arguments.
+   __floatdidf and __floatundidf return the exact integer in fp0, in
+   extended precision.  With -fexcess-precision=standard a long long
+   converted to double has to be rounded to double, so their _rounded
+   versions store and reload it.  The conversions to float already round.
+   The _rounded functions are in the 68020 multilibs with the 68881, the
+   only ones a program with the 68881 links: t-amigaos has none for the
    68000, and gas takes no FPU instruction for it.  Only the testsuite gets
    -m68000 -m68881, adding -m68000 to a board's -m68020-60 -m68881, and the
    driver then links those multilibs.
@@ -204,24 +214,113 @@ amigaos_mangle_decl_assembler_name (tree decl, tree id)
    The flags are per function: lto1 defaults to -fexcess-precision=fast
    while the functions keep the standard that -std=c11 implied, and the
    optimize attribute can change either.  So the libcalls are chosen when
-   the current function changes, not once at init.  -1 means not chosen
-   since the libcalls were last reset, -2 that they don't exist yet.  */
+   the current function changes, not once at init.  */
 
-static int amigaos_floatdidf_rounded = -2;
+enum
+{
+  DI_CONV_NO_LIBCALLS = -2,	/* the libcalls don't exist yet */
+  DI_CONV_NOT_CHOSEN = -1,	/* since the libcalls were last reset */
+  DI_CONV_REGS,
+  DI_CONV_68881,
+  DI_CONV_68881_ROUNDED
+};
+
+static int amigaos_di_conv = DI_CONV_NO_LIBCALLS;
 
 /* TARGET_INIT_LIBFUNCS.  */
 
 void
 amigaos_init_libfuncs (void)
 {
-  amigaos_floatdidf_rounded = -1;
+  amigaos_di_conv = DI_CONV_NOT_CHOSEN;
 
-  /* One call for a / b and a % b, which the 68000 and 68010 otherwise
-     divide twice for.  From the 68020 on, divmodsi4 takes precedence.
-     The helpers are libgcc's, which the vasm target does not link.  */
+  /* The integer helpers take their arguments in registers, 32-bit ones in
+     d0 and d1 and 64-bit ones in d0/d1 and a0/a1.  They have the names
+     -mmangle-regparm gives such functions, so that they can't be confused
+     with the ones that take them on the stack, which C libraries and
+     assembly code define and call too.  They are libgcc's, which the vasm
+     target does not link.
+
+     The 68000 and 68010 have one 32-bit divide helper for a / b, a % b and
+     both at once.  From the 68020 on, divmodsi4 takes precedence.  */
 #ifndef TARGET_AMIGAOS_VASM
-  set_optab_libfunc (sdivmod_optab, SImode, "__amigaos_divmodsi4");
-  set_optab_libfunc (udivmod_optab, SImode, "__amigaos_udivmodsi4");
+  set_optab_libfunc (smul_optab, SImode, "@__mulsi3");
+  set_optab_libfunc (sdivmod_optab, SImode, "@__divmodsi4");
+  set_optab_libfunc (udivmod_optab, SImode, "@__udivmodsi4");
+  set_optab_libfunc (sdiv_optab, SImode, "@__divmodsi4");
+  set_optab_libfunc (udiv_optab, SImode, "@__udivmodsi4");
+  set_optab_libfunc (smod_optab, SImode, NULL);
+  set_optab_libfunc (umod_optab, SImode, NULL);
+
+  set_optab_libfunc (smul_optab, DImode, "_d0a0@__muldi3");
+  set_optab_libfunc (sdiv_optab, DImode, "_d0a0@__divdi3");
+  set_optab_libfunc (udiv_optab, DImode, "_d0a0@__udivdi3");
+  set_optab_libfunc (smod_optab, DImode, "_d0a0@__moddi3");
+  set_optab_libfunc (umod_optab, DImode, "_d0a0@__umoddi3");
+
+  /* The 64-bit shifts, which are calls only where gcc optimizes for size,
+     take the number of bits in a0.  */
+  set_optab_libfunc (ashl_optab, DImode, "_d0a0@__ashldi3");
+  set_optab_libfunc (ashr_optab, DImode, "_d0a0@__ashrdi3");
+  set_optab_libfunc (lshr_optab, DImode, "_d0a0@__lshrdi3");
+
+  /* The bit counts take their argument in d0, or d0/d1.  */
+  set_optab_libfunc (clz_optab, SImode, "@__clzsi2");
+  set_optab_libfunc (ctz_optab, SImode, "@__ctzsi2");
+  set_optab_libfunc (ffs_optab, SImode, "@__ffssi2");
+  set_optab_libfunc (clrsb_optab, SImode, "@__clrsbsi2");
+  set_optab_libfunc (popcount_optab, SImode, "@__popcountsi2");
+  set_optab_libfunc (parity_optab, SImode, "@__paritysi2");
+  set_optab_libfunc (clz_optab, DImode, "_d0@__clzdi2");
+  set_optab_libfunc (ctz_optab, DImode, "_d0@__ctzdi2");
+  set_optab_libfunc (ffs_optab, DImode, "_d0@__ffsdi2");
+  set_optab_libfunc (clrsb_optab, DImode, "_d0@__clrsbdi2");
+  set_optab_libfunc (popcount_optab, DImode, "_d0@__popcountdi2");
+  set_optab_libfunc (parity_optab, DImode, "_d0@__paritydi2");
+
+  /* The soft-float compares take floats in d0 and d1, and doubles in d0/d1
+     and a0/a1.  Without a function for > and >=, prepare_float_lib_cmp swaps
+     the operands and calls the function for < and <=.  */
+  set_optab_libfunc (eq_optab, SFmode, "_d0d1@__eqsf2");
+  set_optab_libfunc (ne_optab, SFmode, "_d0d1@__eqsf2");
+  set_optab_libfunc (lt_optab, SFmode, "_d0d1@__lesf2");
+  set_optab_libfunc (le_optab, SFmode, "_d0d1@__lesf2");
+  set_optab_libfunc (gt_optab, SFmode, NULL);
+  set_optab_libfunc (ge_optab, SFmode, NULL);
+  set_optab_libfunc (unord_optab, SFmode, "_d0d1@__unordsf2");
+
+  set_optab_libfunc (eq_optab, DFmode, "_d0a0@__eqdf2");
+  set_optab_libfunc (ne_optab, DFmode, "_d0a0@__eqdf2");
+  set_optab_libfunc (lt_optab, DFmode, "_d0a0@__ledf2");
+  set_optab_libfunc (le_optab, DFmode, "_d0a0@__ledf2");
+  set_optab_libfunc (gt_optab, DFmode, NULL);
+  set_optab_libfunc (ge_optab, DFmode, NULL);
+  set_optab_libfunc (unord_optab, DFmode, "_d0a0@__unorddf2");
+
+  /* libgcc's soft-float arithmetic takes floats in d0 and d1, and doubles in
+     d0/d1 and d2/d3, as the system's math libraries do.  */
+  set_optab_libfunc (add_optab, SFmode, "_d0d1@__addsf3");
+  set_optab_libfunc (sub_optab, SFmode, "_d0d1@__subsf3");
+  set_optab_libfunc (smul_optab, SFmode, "_d0d1@__mulsf3");
+  set_optab_libfunc (sdiv_optab, SFmode, "_d0d1@__divsf3");
+
+  set_optab_libfunc (add_optab, DFmode, "_d0d2@__adddf3");
+  set_optab_libfunc (sub_optab, DFmode, "_d0d2@__subdf3");
+  set_optab_libfunc (smul_optab, DFmode, "_d0d2@__muldf3");
+  set_optab_libfunc (sdiv_optab, DFmode, "_d0d2@__divdf3");
+
+  /* The conversions between 32-bit integers, floats and doubles take their
+     argument in d0, or d0/d1.  */
+  set_conv_libfunc (sfloat_optab, SFmode, SImode, "@__floatsisf");
+  set_conv_libfunc (ufloat_optab, SFmode, SImode, "@__floatunsisf");
+  set_conv_libfunc (sfloat_optab, DFmode, SImode, "@__floatsidf");
+  set_conv_libfunc (ufloat_optab, DFmode, SImode, "@__floatunsidf");
+  set_conv_libfunc (sfix_optab, SImode, SFmode, "_d0@__fixsfsi");
+  set_conv_libfunc (ufix_optab, SImode, SFmode, "_d0@__fixunssfsi");
+  set_conv_libfunc (sfix_optab, SImode, DFmode, "_d0@__fixdfsi");
+  set_conv_libfunc (ufix_optab, SImode, DFmode, "_d0@__fixunsdfsi");
+  set_conv_libfunc (sext_optab, DFmode, SFmode, "_d0@__extendsfdf2");
+  set_conv_libfunc (trunc_optab, SFmode, DFmode, "_d0@__truncdfsf2");
 #endif
 }
 
@@ -247,18 +346,42 @@ amigaos_expand_divmod_libfunc (rtx libfunc, machine_mode mode, rtx op0,
 void
 amigaos_set_current_function (tree)
 {
-  int rounded = (TARGET_68881
-		 && flag_excess_precision == EXCESS_PRECISION_STANDARD
-		 && !flag_unsafe_math_optimizations);
+  int conv = DI_CONV_68881;
 
-  if (amigaos_floatdidf_rounded == -2
-      || rounded == amigaos_floatdidf_rounded)
+  if (!TARGET_68881)
+    {
+#ifndef TARGET_AMIGAOS_VASM
+      conv = DI_CONV_REGS;
+#endif
+    }
+  else if (flag_excess_precision == EXCESS_PRECISION_STANDARD
+	   && !flag_unsafe_math_optimizations)
+    conv = DI_CONV_68881_ROUNDED;
+
+  if (amigaos_di_conv == DI_CONV_NO_LIBCALLS || conv == amigaos_di_conv)
     return;
-  amigaos_floatdidf_rounded = rounded;
+  amigaos_di_conv = conv;
+
+  bool regs = conv == DI_CONV_REGS;
+  bool rounded = conv == DI_CONV_68881_ROUNDED;
   set_conv_libfunc (sfloat_optab, DFmode, DImode,
-		    rounded ? "__floatdidf_rounded" : "__floatdidf");
+		    regs ? "_d0@__floatdidf"
+		    : rounded ? "__floatdidf_rounded" : "__floatdidf");
   set_conv_libfunc (ufloat_optab, DFmode, DImode,
-		    rounded ? "__floatundidf_rounded" : "__floatundidf");
+		    regs ? "_d0@__floatundidf"
+		    : rounded ? "__floatundidf_rounded" : "__floatundidf");
+  set_conv_libfunc (sfloat_optab, SFmode, DImode,
+		    regs ? "_d0@__floatdisf" : "__floatdisf");
+  set_conv_libfunc (ufloat_optab, SFmode, DImode,
+		    regs ? "_d0@__floatundisf" : "__floatundisf");
+  set_conv_libfunc (sfix_optab, DImode, DFmode,
+		    regs ? "_d0@__fixdfdi" : "__fixdfdi");
+  set_conv_libfunc (ufix_optab, DImode, DFmode,
+		    regs ? "_d0@__fixunsdfdi" : "__fixunsdfdi");
+  set_conv_libfunc (sfix_optab, DImode, SFmode,
+		    regs ? "_d0@__fixsfdi" : "__fixsfdi");
+  set_conv_libfunc (ufix_optab, DImode, SFmode,
+		    regs ? "_d0@__fixunssfdi" : "__fixunssfdi");
 }
 
 /* TARGET_LIBC_HAS_FUNCTION.  The sin and cos of the same argument become
@@ -295,15 +418,76 @@ amigaos_output_labelref (FILE *file, const char *name)
 #endif
 }
 
+/* The name of the stack entry of function DECL: its assembler name without
+   what -mmangle-regparm put in front of it.  NULL if DECL needs none: it
+   is local, or takes no argument in a register.  */
+
+static const char *
+amigaos_stack_entry_name (tree decl)
+{
+  if (!flag_regparm_stack_entry || !TREE_PUBLIC (decl))
+    return NULL;
+  const char *name = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (decl));
+  const char *at = name[0] == '*' ? NULL : strchr (name, '@');
+  return at ? at + 1 : NULL;
+}
+
+/* Make NAME, another label of DECL, as visible to the linker as DECL.  */
+
+static void
+amigaos_export_label (FILE *file, tree decl, const char *name)
+{
+  if (DECL_WEAK (decl))
+    ASM_WEAKEN_LABEL (file, name);
+  else
+    targetm.asm_out.globalize_label (file, name);
+}
+
+/* ASM_OUTPUT_DEF_FROM_DECLS.  An alias of a function with a stack entry
+   has one too.  */
+
+void
+amigaos_output_def_from_decls (FILE *file, tree decl, tree target)
+{
+  ASM_OUTPUT_DEF (file, IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (decl)),
+		  IDENTIFIER_POINTER (target));
+
+  if (TREE_CODE (decl) != FUNCTION_DECL)
+    return;
+  symtab_node *node = symtab_node::get_for_asmname (target);
+  const char *stack_name = amigaos_stack_entry_name (decl);
+  if (!node || TREE_CODE (node->decl) != FUNCTION_DECL || !stack_name)
+    return;
+  const char *target_name = amigaos_stack_entry_name (node->decl);
+  if (target_name && m68k_stack_entry_p (node->decl, false))
+    {
+      amigaos_export_label (file, decl, stack_name);
+      ASM_OUTPUT_DEF (file, stack_name, target_name);
+    }
+}
+
 /* ASM_DECLARE_FUNCTION_NAME.  With -mmangle-regparm, a public function
    without arguments that would take them in registers keeps its name, so
    that calls to it from any code agree, and is also labelled @name, which
    SAS/C calls a __regargs function without arguments.  A function without
-   arguments is called the same way either way.  */
+   arguments is called the same way either way.
+
+   With -mregparm-stack-entry, a public function that takes arguments in
+   registers is also callable with all of them on the stack, by the name it
+   has without -mmangle-regparm.  The code at that label loads the registers
+   and falls through.  */
 
 void
 amigaos_declare_function_name (FILE *file, const char *name, tree decl)
 {
+  const char *stack_name = amigaos_stack_entry_name (decl);
+  if (stack_name && m68k_stack_entry_p (decl, true))
+    {
+      amigaos_export_label (file, decl, stack_name);
+      ASM_OUTPUT_LABEL (file, stack_name);
+      m68k_output_stack_entry (file, decl);
+    }
+
   if (flag_mangle_regparm && TREE_PUBLIC (decl) && name[0] != '*'
       && !strchr (name, '@'))
     {
@@ -315,7 +499,7 @@ amigaos_declare_function_name (FILE *file, const char *name, tree decl)
 	{
 	  const char *at = ACONCAT (("@", name, NULL));
 
-	  targetm.asm_out.globalize_label (file, at);
+	  amigaos_export_label (file, decl, at);
 	  ASM_OUTPUT_LABEL (file, at);
 	}
     }
@@ -336,6 +520,15 @@ amigaos_insert_attribute (tree decl, tree * attr)
 	  || lookup_attribute ("entrypoint", TYPE_ATTRIBUTES (TREE_TYPE (decl)))
 	  || lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (TREE_TYPE (decl)))
 	  || lookup_attribute ("saveds", TYPE_ATTRIBUTES (TREE_TYPE (decl))))
+      && !lookup_attribute ("no_icf", *attr))
+    *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
+
+  /* A function has a stack entry only while it is public, and code folding
+     can make a public function an alias of a local one.  */
+  if (flag_regparm_stack_entry && TREE_CODE (decl) == FUNCTION_DECL
+      && TREE_PUBLIC (decl) && !DECL_IS_UNDECLARED_BUILTIN (decl)
+      && TYPE_ARG_TYPES (TREE_TYPE (decl))
+      && TREE_VALUE (TYPE_ARG_TYPES (TREE_TYPE (decl))) != void_type_node
       && !lookup_attribute ("no_icf", *attr))
     *attr = tree_cons (get_identifier ("no_icf"), NULL_TREE, *attr);
 }
@@ -441,6 +634,32 @@ amigaos_asm_out_destructor (rtx symbol, int priority)
     assemble_addr_to_section (symbol, dtors_section);
   else
     assemble_addr_to_section (symbol, amigaos_cdtor_section (priority, false));
+}
+
+/* Implement TARGET_FUNCTION_VALUE.  With an FPU, a float or double comes
+   back in fp0.  With -mfp-ret-also-in-d0, the function being compiled
+   returns it in d0 (d0/d1 for a double) too, where GCC 2.95 returned it
+   on AmigaOS and where soft-float code reads it, so that a library built
+   for an FPU can serve both kinds of callers.  A call still reads only
+   fp0.  */
+rtx
+amigaos_function_value (const_tree type,
+			const_tree fn_decl_or_type ATTRIBUTE_UNUSED,
+			bool outgoing)
+{
+  machine_mode mode = TYPE_MODE (type);
+  rtx value = m68k_libcall_value (mode);
+
+  if (outgoing && flag_fp_ret_also_in_d0 && TARGET_68881
+      && (mode == SFmode || mode == DFmode))
+    return gen_rtx_PARALLEL (mode,
+			     gen_rtvec (2,
+					gen_rtx_EXPR_LIST (VOIDmode, value,
+							   const0_rtx),
+					gen_rtx_EXPR_LIST (VOIDmode,
+							   gen_rtx_REG (mode, D0_REG),
+							   const0_rtx)));
+  return value;
 }
 
 /* Output assembly to switch to section NAME with attribute FLAGS.  */

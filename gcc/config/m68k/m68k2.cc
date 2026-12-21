@@ -109,6 +109,8 @@ struct m68k_args
   tree fntype; /* initial function type */
   bool incoming; /* the current function's own parameters, not a call */
   bool sas; /* assign registers as -msasregparm does */
+  const char *helper_regs; /* for a libcall with arguments in registers, the
+			      first register of each, such as "d0d2"; or null */
   /* For each hard register an argument starts in: the index of that
      argument and the mode m68k_function_arg gave it, or -1.  */
   int reg_arg[FIRST_PSEUDO_REGISTER];
@@ -232,6 +234,31 @@ bool m68k_is_ok_for_sibcall(tree decl, tree exp)
 
 /* Argument-passing support functions.  */
 
+/* Return N if ATTRS contains regparm (N), otherwise 0.  */
+
+static int
+m68k_regparm_attribute (tree attrs)
+{
+  tree attr = lookup_attribute ("regparm", attrs);
+  return attr ? TREE_INT_CST_LOW (TREE_VALUE (TREE_VALUE (attr))) : 0;
+}
+
+/* Return true if FNTYPE has an explicit regparm (N) attribute or an
+   explicit register for a parameter.  */
+
+bool
+m68k_explicit_regs_p (const_tree fntype)
+{
+  if (!fntype)
+    return false;
+  if (m68k_regparm_attribute (TYPE_ATTRIBUTES (fntype)) > 0)
+    return true;
+  for (const_tree arg = TYPE_ARG_TYPES (fntype); arg; arg = TREE_CHAIN (arg))
+    if (lookup_attribute ("asmreg", TYPE_ATTRIBUTES (TREE_VALUE (arg))))
+      return true;
+  return false;
+}
+
 /* Set CUM up for the arguments of a call through FNTYPE, null for a
    libcall: how many registers they may take, and the structure-return
    register as already used.  */
@@ -246,6 +273,7 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   cum->regs_already_used = 0;
   cum->arg_num = 0;
   cum->sas = false;
+  cum->helper_regs = nullptr;
   for (int i = 0; i < FIRST_PSEUDO_REGISTER; i++)
     cum->reg_arg[i] = -1;
 
@@ -256,8 +284,12 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   tree attrs = TYPE_ATTRIBUTES (fntype);
   if (attrs)
     {
+      int no = m68k_regparm_attribute (attrs);
+
+      /* Only built-in functions have "fn spec"; see
+	 m68k_init_cumulative_args.  */
       if (lookup_attribute ("stkparm", attrs)
-	  || lookup_attribute ("fn spec", attrs))
+	  || (no <= 0 && lookup_attribute ("fn spec", attrs)))
 	cum->num_of_regs = 0;
       else
 	{
@@ -265,20 +297,24 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 	     set above.  regparm (0) and unrelated attributes keep it,
 	     so with -mregparm=0 they use the stack like a plain prototype.
 	     Other targets retain their existing attributed-type ABI.  */
-	  tree ratree = lookup_attribute ("regparm", attrs);
 #ifndef TARGET_AMIGAOS
 	  cum->num_of_regs = regparm != 0 ? regparm : M68K_DEFAULT_REGPARM;
 #endif
-	  if (ratree)
-	    {
-	      int no = TREE_INT_CST_LOW (TREE_VALUE (TREE_VALUE (ratree)));
-	      if (no > 0)
-		cum->num_of_regs = no < M68K_MAX_REGPARM ? no : M68K_MAX_REGPARM;
-	    }
+	  if (no > 0)
+	    cum->num_of_regs = no < M68K_MAX_REGPARM ? no : M68K_MAX_REGPARM;
 	}
     }
 
+#ifdef TARGET_AMIGAOS
+  /* The name of a function without a prototype can't say where its arguments
+     are.  It is the one for stack callers.  */
+  if (flag_mangle_regparm && !prototype_p (fntype))
+    cum->num_of_regs = 0;
+#endif
+
   /* If this is a vararg call, put all arguments on stack.  */
+  if (TYPE_NO_NAMED_ARGS_STDARG_P (fntype))
+    cum->num_of_regs = 0;
   if (cum->num_of_regs)
     for (const_tree param = TYPE_ARG_TYPES (fntype); param;
 	 param = TREE_CHAIN (param))
@@ -306,20 +342,13 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
   *cump = decl == current_function_decl;
   if (sas_regparm)
     m68k_regparm = 2;
-  if (!fntype && decl)
+  /* A call made before the function's prototype was seen has the old type.  */
+  if (decl && (!fntype || !prototype_p (fntype)))
     fntype = TREE_TYPE(decl);
 
-  /* SBF: see expr.c:init_block_clear_fn
-     memset uses the stack!
-        DECL_EXTERNAL (fn) = 1;
-        TREE_PUBLIC (fn) = 1;
-  */
-    if (decl && DECL_EXTERNAL(decl) && TREE_PUBLIC(decl)
-        && DECL_NAME(decl) && IDENTIFIER_POINTER (DECL_NAME (decl))
-        && 0 == strcmp("memset", IDENTIFIER_POINTER (DECL_NAME (decl))))
-      fntype = 0;
-
-  if (decl && fndecl_built_in_p(decl))
+  /* -mregparm doesn't apply to built-in functions: the C libraries expect
+     their arguments on the stack.  */
+  if (decl && fndecl_built_in_p (decl) && !m68k_explicit_regs_p (fntype))
     fntype = NULL;
 
   m68k_init_arg_regs (cum, fntype);
@@ -340,6 +369,31 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
 			   ? DECL_ARGUMENTS (decl) : 0;
   cum->incoming = incoming;
   DPRINTF((stderr, "9m68k_init_cumulative_args %p -> %d\r\n", cum, cum->num_of_regs));
+}
+
+/* Initialize *CUMP for a call that the compiler makes to the library
+   function LIBNAME.  If the name has a -mmangle-regparm prefix, that says
+   which registers its arguments are in: d0 and d1 for @name, and the first
+   register of each for _d0d2@name or _d0@name, whatever the options.  Other
+   library functions take their arguments on the stack.  */
+
+void
+m68k_init_cumulative_libcall_args (CUMULATIVE_ARGS *cump, const_rtx libname)
+{
+  m68k_init_cumulative_args (cump, NULL_TREE, NULL_TREE, false);
+  if (GET_CODE (libname) != SYMBOL_REF)
+    return;
+
+  struct m68k_args *cum = *cump ? &mycum : &othercum;
+  const char *name = XSTR (libname, 0);
+  const char *at = strchr (name, '@');
+  if (at == name)
+    cum->helper_regs = "d0d1";
+  else if (at)
+    {
+      gcc_assert (name[0] == '_' && (at - name) % 2 == 1);
+      cum->helper_regs = name + 1;
+    }
 }
 
 int
@@ -411,6 +465,19 @@ void m68k_function_arg_advance (cumulative_args_t cum_v,
 static int
 m68k_arg_regno (struct m68k_args * cum, machine_mode mode, const_tree type)
 {
+  if (cum->helper_regs)
+    {
+      /* The marker after the last argument.  */
+      if (mode == VOIDmode)
+	return -1;
+      const char *reg = cum->helper_regs + 2 * cum->arg_num;
+      /* The name has the register of every argument.  */
+      gcc_assert (reg[0] == 'a' || reg[0] == 'd');
+      cum->last_arg_reg = (reg[0] == 'a' ? A0_REG : D0_REG) + reg[1] - '0';
+      cum->last_arg_len = hard_regno_nregs (cum->last_arg_reg, mode);
+      return cum->last_arg_reg;
+    }
+
   if (cum->num_of_regs)
     {
       int regbegin = -1, altregbegin = -1, len;
@@ -613,6 +680,20 @@ m68k_asmreg_param_regno (const_tree type, int *nregs)
   return regno;
 }
 
+/* The type that is passed for an argument of type TYPE, as in assign_parms:
+   a pointer for a C++ class that is passed by reference, and the first
+   field of a transparent union.  */
+
+static const_tree
+m68k_passed_type (const_tree type)
+{
+  if (TREE_ADDRESSABLE (type))
+    return build_pointer_type (const_cast<tree> (type));
+  if (RECORD_OR_UNION_TYPE_P (type) && TYPE_TRANSPARENT_AGGR (type))
+    return TREE_TYPE (first_field (type));
+  return type;
+}
+
 /* Where the next argument, of type TYPE, goes in the call CUM describes:
    its register, or -1 for the stack.  Advances CUM past it.  */
 
@@ -624,6 +705,7 @@ m68k_place_next_arg (struct m68k_args *cum, const_tree type)
 
   if (regno == -1)
     {
+      type = m68k_passed_type (type);
       regno = m68k_arg_regno (cum, TYPE_MODE (type), type);
       len = cum->last_arg_len;
     }
@@ -687,6 +769,7 @@ m68k_fntype_arg_regs (const_tree fntype, bool *sas)
     {
       const_tree type = TREE_VALUE (arg);
       int regno = m68k_place_next_arg (&cum, type);
+      type = m68k_passed_type (type);
       int sasregno = m68k_arg_regno (&sascum, TYPE_MODE (type), type);
 
       if (sasregno != -1)
@@ -726,6 +809,194 @@ m68k_fntype_regparm_p (const_tree fntype)
     return false;
   m68k_init_arg_regs (&cum, fntype);
   return cum.num_of_regs > 0;
+}
+
+/* What the stack entry of a function does before it falls through to the
+   function itself (-mregparm-stack-entry).  The caller has passed every
+   argument on the stack, but for those whose declaration names a register,
+   and removes them all.  */
+
+struct m68k_stack_entry
+{
+  /* A register argument, or a part of one, to load from the stack.  */
+  struct load
+  {
+    unsigned int regno;
+    machine_mode mode;
+    HOST_WIDE_INT offset;
+  };
+
+  /* In argument order.  */
+  auto_vec<load> loads;
+
+  /* The long words of the stack arguments to move down to where they are
+     without the register arguments, from the first to the second offset,
+     in ascending order.  A function owns its stack arguments, so it may
+     overwrite them.  */
+  auto_vec<std::pair<HOST_WIDE_INT, HOST_WIDE_INT>> moves;
+};
+
+/* Work out in ENTRY the stack entry of function DECL.  Return false if it
+   can't have one, with a warning if WARN.  */
+
+static bool
+m68k_get_stack_entry (const_tree decl, struct m68k_stack_entry *entry,
+		      bool warn)
+{
+  const_tree fntype = TREE_TYPE (decl);
+  location_t loc = DECL_SOURCE_LOCATION (decl);
+  struct m68k_args cum;
+  /* The return address is at 0.  */
+  HOST_WIDE_INT from = UNITS_PER_WORD, to = UNITS_PER_WORD;
+
+  m68k_init_arg_regs (&cum, fntype);
+  const_tree parm = DECL_ARGUMENTS (decl);
+  for (const_tree arg = TYPE_ARG_TYPES (fntype);
+       arg && TREE_VALUE (arg) != void_type_node;
+       arg = TREE_CHAIN (arg), parm = parm ? DECL_CHAIN (parm) : NULL_TREE)
+    {
+      const_tree type = TREE_VALUE (arg);
+      int len;
+
+      /* Both kinds of callers pass it in the register its declaration
+	 names, which only the PARM_DECL has if a prototype differs: see
+	 m68k_init_cumulative_args.  */
+      if (parm && m68k_asmreg_param_regno (TREE_TYPE (parm), &len) != -1)
+	type = TREE_TYPE (parm);
+      if (m68k_asmreg_param_regno (type, &len) != -1)
+	{
+	  m68k_place_next_arg (&cum, type);
+	  continue;
+	}
+
+      type = m68k_passed_type (type);
+      int regno = m68k_place_next_arg (&cum, type);
+      HOST_WIDE_INT size = int_size_in_bytes (type);
+      if (size < 0)
+	{
+	  if (warn)
+	    warning_at (loc, 0, "no stack entry for %qD: it has an argument "
+			"of variable size", decl);
+	  return false;
+	}
+      size = ROUND_UP (size, PARM_BOUNDARY / BITS_PER_UNIT);
+
+      if (regno == -1)
+	{
+	  if (from != to)
+	    for (HOST_WIDE_INT i = 0; i < size; i += UNITS_PER_WORD)
+	      entry->moves.safe_push (std::make_pair (from + i, to + i));
+	  to += size;
+	}
+      else
+	{
+	  /* An argument narrower than its slot is at the end of it, so
+	     loading the whole slot is right for all integers.  */
+	  machine_mode mode = SImode;
+	  if (FP_REGNO_P (regno))
+	    mode = GET_MODE_INNER (TYPE_MODE (type));
+
+	  for (int i = 0; i < cum.last_arg_len; i++)
+	    {
+	      /* Stack callers keep values there, and the entry has no place
+		 to restore them.  */
+	      if (!call_used_or_fixed_reg_p (regno + i))
+		{
+		  if (warn)
+		    warning_at (loc, 0, "no stack entry for %qD: it has an "
+				"argument in %qs, which a function has to "
+				"preserve", decl, reg_names[regno + i]);
+		  return false;
+		}
+	      HOST_WIDE_INT offset = from + i * GET_MODE_SIZE (mode);
+	      entry->loads.safe_push ({ (unsigned int) regno + i, mode,
+					offset });
+	    }
+	}
+      from += size;
+    }
+
+  /* Its callers may keep values in the registers that the entry loads.  */
+  if (!entry->loads.is_empty ()
+      && lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype)))
+    {
+      if (warn)
+	warning_at (loc, 0, "no stack entry for %qD, a %qs function", decl,
+		    "saveallregs");
+      return false;
+    }
+  if (!entry->loads.is_empty ()
+      && (m68k_get_function_kind (const_cast<tree> (decl))
+	  != m68k_fk_normal_function))
+    {
+      if (warn)
+	warning_at (loc, 0, "no stack entry for %qD, an interrupt function",
+		    decl);
+      return false;
+    }
+  return true;
+}
+
+/* Whether function DECL, which takes arguments in registers, can have a
+   stack entry.  If not and WARN, warn about it.  */
+
+bool
+m68k_stack_entry_p (const_tree decl, bool warn)
+{
+  struct m68k_stack_entry entry;
+  return m68k_get_stack_entry (decl, &entry, warn);
+}
+
+/* Output the code of the stack entry of function DECL to FILE, right before
+   the label of the function.  */
+
+void
+m68k_output_stack_entry (FILE *file, const_tree decl)
+{
+  struct m68k_stack_entry entry;
+  bool possible = m68k_get_stack_entry (decl, &entry, false);
+  gcc_assert (possible);
+
+  /* One movem loads arguments that are next to each other on the stack, if
+     their registers are in ascending order.  It is smaller than two moves,
+     and not slower on the 68000, but slower on later CPUs.  */
+  unsigned int min_movem = !TARGET_68020 || optimize_size ? 2 : 3;
+  unsigned int n = entry.loads.length ();
+  for (unsigned int i = 0, end; i < n; i = end)
+    {
+      const m68k_stack_entry::load &first = entry.loads[i];
+
+      for (end = i + 1; end < n; end++)
+	if (!INT_REGNO_P (first.regno)
+	    || !INT_REGNO_P (entry.loads[end].regno)
+	    || entry.loads[end].regno <= entry.loads[end - 1].regno
+	    || (entry.loads[end].offset
+		!= entry.loads[end - 1].offset + UNITS_PER_WORD))
+	  break;
+
+      if (end - i >= min_movem)
+	{
+	  fprintf (file, "\tmovem.l " HOST_WIDE_INT_PRINT_DEC "(%s),",
+		   first.offset, reg_names[SP_REG]);
+	  for (unsigned int j = i; j < end; j++)
+	    fprintf (file, "%s%s", j == i ? "" : "/",
+		     reg_names[entry.loads[j].regno]);
+	  fputc ('\n', file);
+	  continue;
+	}
+
+      end = i + 1;
+      const char *insn = (first.mode == SFmode ? "fmove.s"
+			  : first.mode == DFmode ? "fmove.d"
+			  : first.mode == XFmode ? "fmove.x" : "move.l");
+      fprintf (file, "\t%s " HOST_WIDE_INT_PRINT_DEC "(%s),%s\n", insn,
+	       first.offset, reg_names[SP_REG], reg_names[first.regno]);
+    }
+
+  for (const auto &move : entry.moves)
+    fprintf (file, "\tmove.l " HOST_WIDE_INT_PRINT_DEC "(%s),"
+	     HOST_WIDE_INT_PRINT_DEC "(%s)\n", move.first, reg_names[SP_REG],
+	     move.second, reg_names[SP_REG]);
 }
 
 void
@@ -899,18 +1170,21 @@ m68k_handle_type_attribute (tree *node, tree name, tree args, int flags ATTRIBUT
 }
 
 /* TARGET_STATIC_CHAIN.  The static chain goes in the first of
-   STATIC_CHAIN_REGNUM, a0, a1, a2, a3 and a6 that no argument of the
-   function takes, as its type places them: __asm bindings with every
-   register they span, -mregparm registers and the struct value register.
-   A call through a trampoline places the arguments by the type alone, so
-   the chain must not move them.  */
+   STATIC_CHAIN_REGNUM, a0, a1, d1, d0, a2, a3 and a6 that is not fixed and
+   that no argument of the function takes, as its type places them: __asm
+   bindings with every register they span, -mregparm registers and the struct
+   value register.  A call through a trampoline places the arguments by the
+   type alone, so the chain must not move them.
+
+   a2, a3 and a6 are only for direct calls: see m68k_trampoline_init.  */
 
 rtx
 m68k_static_chain_rtx (const_tree fndecl_or_type,
 		       bool incoming ATTRIBUTE_UNUSED)
 {
   static const int candidates[] = {
-    STATIC_CHAIN_REGNUM, A0_REG, A1_REG, A0_REG + 2, A0_REG + 3, A0_REG + 6
+    STATIC_CHAIN_REGNUM, A0_REG, A1_REG, D0_REG + 1, D0_REG,
+    A0_REG + 2, A0_REG + 3, A0_REG + 6
   };
   const_tree fntype = DECL_P (fndecl_or_type) ? TREE_TYPE (fndecl_or_type)
 					     : fndecl_or_type;
@@ -922,10 +1196,11 @@ m68k_static_chain_rtx (const_tree fndecl_or_type,
     m68k_place_next_arg (&cum, TREE_VALUE (arg));
 
   for (unsigned i = 0; i < ARRAY_SIZE (candidates); i++)
-    if (!(cum.regs_already_used & (1 << candidates[i])))
+    if (!(cum.regs_already_used & (1 << candidates[i]))
+	&& !fixed_regs[candidates[i]])
       return gen_rtx_REG (Pmode, candidates[i]);
 
-  error ("no address register is free for the static chain");
+  error ("no register is free for the static chain");
   return gen_rtx_REG (Pmode, STATIC_CHAIN_REGNUM);
 }
 

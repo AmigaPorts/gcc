@@ -2474,6 +2474,52 @@ cfi_label_required_p (dw_cfi_ref cfi)
   return false;
 }
 
+/* Return true if INSN ends a sequence of argument pushes for
+   compact_args_cfi: anything but an ordinary instruction, or one that is
+   frame related, a delay-slot SEQUENCE or inline asm.  */
+static bool
+args_cfi_boundary_p (rtx_insn *insn)
+{
+  return (!NONJUMP_INSN_P (insn) || RTX_FRAME_RELATED_P (insn)
+	  || GET_CODE (PATTERN (insn)) == SEQUENCE
+	  || GET_CODE (PATTERN (insn)) == ASM_INPUT
+	  || asm_noperands (PATTERN (insn)) >= 0);
+}
+
+/* In a synchronous unwind table a sequence of argument pushes needs
+   only the CFA offset that reaches the call.  Remove an earlier offset
+   only if another absolute offset supersedes it in straight-line code.
+   Keep all other CFI, labels, control transfers and asm as boundaries.  */
+static void
+compact_args_cfi ()
+{
+  rtx_insn *pending = nullptr;
+  for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+    {
+      if (NOTE_P (insn) && NOTE_KIND (insn) == NOTE_INSN_CFI
+	  && NOTE_CFI (insn)->dw_cfi_opc == DW_CFA_def_cfa_offset)
+	{
+	  rtx_insn *prev = PREV_INSN (insn);
+	  if (prev && !args_cfi_boundary_p (prev)
+	      && find_reg_note (prev, REG_ARGS_SIZE, NULL_RTX))
+	    {
+	      if (pending)
+		{
+		  if (dump_file)
+		    fprintf (dump_file,
+			     "Removed a CFA offset superseded at insn %d\n",
+			     INSN_UID (prev));
+		  remove_insn (pending);
+		}
+	      pending = insn;
+	      continue;
+	    }
+	}
+      if (args_cfi_boundary_p (insn))
+	pending = nullptr;
+    }
+}
+
 /* Walk the function, looking for NOTE_INSN_CFI notes.  Add the CFIs to the
    function's FDE, adding CFI labels and set_loc/advance_loc opcodes as
    necessary.  */
@@ -3315,6 +3361,10 @@ execute_dwarf2_frame (void)
   /* Do the work.  */
   create_cfi_notes ();
   connect_traces ();
+  if (optimize && !flag_asynchronous_unwind_tables
+      && !cfun->can_throw_non_call_exceptions && !dwarf2out_do_cfi_asm ()
+      && !dwarf_debuginfo_p ())
+    compact_args_cfi ();
   add_cfis_to_fde ();
 
   /* Free all the data we allocated.  */

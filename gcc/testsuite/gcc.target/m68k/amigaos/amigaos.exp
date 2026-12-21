@@ -28,6 +28,12 @@ if { ![istarget m68k-*-amigaos*] } {
     return
 }
 
+# 1 if gcc is configured with --enable-checking=yes.  Such a gcc reports an
+# internal compiler error after the error of fatal_insn.
+proc check_effective_target_gcc_checking { } {
+    return [check_configured_with "enable-checking=yes"]
+}
+
 # With the amigaos thread model, a newlib program starts threads only with
 # -pthread, which links newlib-threads.o.  The extra flags of the gthread
 # tests: -pthread when they run with newlib, nothing otherwise.  The other
@@ -91,7 +97,10 @@ foreach flagsvar {multilib_flags cflags} {
 	set multilib_pinned 1
     }
 }
-if { !$multilib_pinned } {
+# This check and the others below that report their own results, outside
+# dg-runtest, ask gcc_parallel_test_run_p: in a parallel make check, it gives
+# each to a single runtest.
+if { !$multilib_pinned && [gcc_parallel_test_run_p multilibdir] } {
     foreach {opts dir} {
 	{-m68000}			"."
 	{-m68010}			"."
@@ -174,7 +183,7 @@ proc amigaos_check_link_flavors { gcc_opts flavors } {
     }
 }
 
-if { !$multilib_pinned } {
+if { !$multilib_pinned && [gcc_parallel_test_run_p link-flavors] } {
     foreach {opts flavors} {
 	{-m68000}			{}
 	{-m68020}			{libm020}
@@ -323,7 +332,7 @@ if { ![string match "*-mcrt=*" $variant_flags]
 	amigaos_runtest dg-runtest $newlib_tests
 	set board_info($tboard,cflags) $saved_cflags
     }
-} else {
+} elseif { [gcc_parallel_test_run_p newlib-tests] } {
     foreach f $newlib_tests {
 	unsupported "[file tail $f]: the board's runtime is not newlib"
     }
@@ -345,7 +354,7 @@ if { [llength $ixemul_tests] } {
 	int main (void) { return 0; }
     }] } {
 	dg-runtest $ixemul_tests "" ""
-    } else {
+    } elseif { [gcc_parallel_test_run_p ixemul-link-tests] } {
 	foreach f $ixemul_tests {
 	    unsupported "[file tail $f]: the ixemul SDK is not installed"
 	}

@@ -189,6 +189,8 @@ static void m68k_override_options_after_change (void);
 static void m68k_optimization_defaults (void);
 static rtx find_addr_reg (rtx);
 static const char *singlemove_string (rtx *);
+static bool m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT,
+				      HOST_WIDE_INT, const_tree);
 static void m68k_output_mi_thunk (FILE *, tree, HOST_WIDE_INT,
 					  HOST_WIDE_INT, tree);
 static rtx m68k_struct_value_rtx (tree, int);
@@ -222,6 +224,8 @@ extern void m68k_function_arg_advance (cumulative_args_t,
 				       const function_arg_info &);
 extern rtx m68k_function_arg (cumulative_args_t, const function_arg_info &);
 extern rtx m68k_static_chain_rtx (const_tree, bool);
+static const predefined_function_abi &m68k_fntype_abi (const_tree);
+static const predefined_function_abi &m68k_insn_callee_abi (const rtx_insn *);
 static bool m68k_cannot_force_const_mem (machine_mode mode, rtx x);
 static bool m68k_output_addr_const_extra (FILE *, rtx);
 static void m68k_init_sync_libfuncs (void) ATTRIBUTE_UNUSED;
@@ -282,7 +286,7 @@ m68k_preferred_doloop_mode (machine_mode mode);
 #undef TARGET_ASM_OUTPUT_MI_THUNK
 #define TARGET_ASM_OUTPUT_MI_THUNK m68k_output_mi_thunk
 #undef TARGET_ASM_CAN_OUTPUT_MI_THUNK
-#define TARGET_ASM_CAN_OUTPUT_MI_THUNK hook_bool_const_tree_hwi_hwi_const_tree_true
+#define TARGET_ASM_CAN_OUTPUT_MI_THUNK m68k_can_output_mi_thunk
 
 #undef TARGET_ASM_FILE_START_APP_OFF
 #define TARGET_ASM_FILE_START_APP_OFF true
@@ -404,6 +408,12 @@ m68k_use_by_pieces_infrastructure_p (unsigned HOST_WIDE_INT size,
 
 #undef TARGET_STATIC_CHAIN
 #define TARGET_STATIC_CHAIN m68k_static_chain_rtx
+
+#undef TARGET_FNTYPE_ABI
+#define TARGET_FNTYPE_ABI m68k_fntype_abi
+
+#undef TARGET_INSN_CALLEE_ABI
+#define TARGET_INSN_CALLEE_ABI m68k_insn_callee_abi
 
 #undef TARGET_LEGITIMATE_CONSTANT_P
 #define TARGET_LEGITIMATE_CONSTANT_P m68k_legitimate_constant_p
@@ -954,6 +964,25 @@ m68k_optimization_defaults (void)
     flag_rename_registers
       = flag_unroll_loops || (optimize >= 2 && TARGET_68020);
 
+  /* On the 68000 at -O2, keep early inlining but limit later growth
+     for functions not declared inline.  An automatic limit of 5 saves
+     1.9% of Benchwork text with little change in run time.  Going to
+     zero saves only another 0.2% and slows down ftgrays.
+
+     -finline-limit sets both limits to the same value without marking
+     either parameter as explicit.  Respect that setting too.  */
+  if (TUNE_68000
+      && !OPTION_SET_P (param_max_inline_insns_auto)
+      && !OPTION_SET_P (param_max_inline_insns_single)
+      && param_max_inline_insns_auto != param_max_inline_insns_single)
+    {
+      if (optimize == 2 && !optimize_size)
+	param_max_inline_insns_auto = 5;
+      else if (param_max_inline_insns_auto == 5)
+	param_max_inline_insns_auto
+	  = global_options_init.x_param_max_inline_insns_auto;
+    }
+
   /* A call costs the 68k much more than the few instructions that the
      default early-inlining limit allows: the arguments go through memory
      and the callee saves its own registers.  Inline larger callees early,
@@ -1391,6 +1420,11 @@ m68k_save_reg (unsigned int regno, bool interrupt_handler,
     {
       tree result = DECL_RESULT (current_function_decl);
       tree type;
+
+      /* link saves the caller's frame pointer.  A second save would hold
+	 this function's, which the unwinder would restore.  */
+      if (regno == FRAME_POINTER_REGNUM && frame_pointer_needed)
+	return false;
 
       if (!result || VOID_TYPE_P (TREE_TYPE (result)))
 	return true;
@@ -2152,11 +2186,12 @@ m68k_expand_epilogue (bool sibcall_p)
       && !restore_from_sp
       && (current_frame.reg_mask || current_frame.fpu_mask))
     {
-      if (sibcall_p)
+      if (sibcall_p || (current_frame.reg_mask & (1 << (A1_REG - D0_REG))))
 	{
-	  /* Before a sibcall a1 may hold the call target or an argument,
-	     so walk the stack pointer down to the save area without a
-	     scratch register, on every CPU.  */
+	  /* Before a sibcall a1 may hold the call target or an argument, and
+	     a function that saves a1 restores it before the FP registers, so
+	     walk the stack pointer down to the save area without a scratch
+	     register, on every CPU.  */
 	  emit_move_insn (stack_pointer_rtx, frame_pointer_rtx);
 	  emit_insn (gen_blockage ());
 	  emit_insn (gen_addsi3 (stack_pointer_rtx, stack_pointer_rtx,
@@ -2352,9 +2387,12 @@ m68k_ok_for_sibcall_p (tree decl, tree exp)
       rtx cfun_value;
       rtx call_value;
 
-      cfun_value = FUNCTION_VALUE (TREE_TYPE (DECL_RESULT (cfun->decl)),
-				   cfun->decl);
-      call_value = FUNCTION_VALUE (TREE_TYPE (exp), decl);
+      /* Where this function returns its value, and where the callee
+	 returns its own as seen by a caller: they differ when this one
+	 returns it in more registers (-mfp-ret-also-in-d0).  */
+      cfun_value = targetm.calls.function_value
+	(TREE_TYPE (DECL_RESULT (cfun->decl)), cfun->decl, true);
+      call_value = targetm.calls.function_value (TREE_TYPE (exp), decl, false);
 
       /* Check that the values are equal or that the result the callee
 	 function returns is superset of what the current function returns.  */
@@ -2390,13 +2428,71 @@ m68k_legitimize_call_address (rtx x)
   return replace_equiv_address (x, force_reg (Pmode, XEXP (x, 0)));
 }
 
-/* Likewise for sibling calls.  */
+/* Implement TARGET_FNTYPE_ABI.  A call to a saveallregs function clobbers
+   only the registers of the return value, fp0, fp1 and the fixed registers,
+   global register variables included.
+
+   The caller doesn't know the options that the function was compiled with:
+   without an FPU, it doesn't save fp0 and fp1, and with
+   -mfp-ret-also-in-d0, a value in fp0 is in d0 and d1 as well.
+
+   This must not depend on aggregate_value_p, which calls it, so a value that
+   may be returned in memory counts as returned both ways: in its registers,
+   and with its address in d0.  */
+
+static const predefined_function_abi &
+m68k_fntype_abi (const_tree fntype)
+{
+  if (!lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype)))
+    return default_function_abi;
+
+  /* How many of d0 and d1 the value takes.  */
+  unsigned int nregs = 0;
+  tree type = TREE_TYPE (fntype);
+  if (!VOID_TYPE_P (type))
+    {
+      machine_mode mode = TYPE_MODE (type);
+      nregs = 1;
+      if (mode != BLKmode
+	  && (IN_RANGE (GET_MODE_SIZE (mode), 5, 8)
+	      || refers_to_regno_p (FP0_REG, targetm.calls.function_value
+						(type, fntype, true))))
+	nregs = 2;
+    }
+
+  STATIC_ASSERT (3 < NUM_ABI_IDS);
+  predefined_function_abi &abi = function_abis[1 + nregs];
+  if (!abi.initialized_p ())
+    {
+      HARD_REG_SET changed = fixed_reg_set;
+      for (unsigned int i = 0; i < nregs; i++)
+	SET_HARD_REG_BIT (changed, D0_REG + i);
+      SET_HARD_REG_BIT (changed, FP0_REG);
+      SET_HARD_REG_BIT (changed, FP0_REG + 1);
+      abi.initialize (1 + nregs,
+		      default_function_abi.full_reg_clobbers () & changed);
+    }
+  return abi;
+}
+
+/* Implement TARGET_INSN_CALLEE_ABI.  Only direct calls rely on saveallregs:
+   a pointer to a saveallregs function can point to an ordinary one, often
+   without a warning.  */
+
+static const predefined_function_abi &
+m68k_insn_callee_abi (const rtx_insn *insn)
+{
+  tree fndecl = get_call_fndecl (insn);
+  return fndecl ? m68k_fntype_abi (TREE_TYPE (fndecl)) : default_function_abi;
+}
 
 /* The hard register the target of the sibcall being expanded is loaded
    into when it cannot stay a direct branch.  TARGET_FUNCTION_OK_FOR_SIBCALL
    (m68k_is_ok_for_sibcall) picks a scratch address register that carries
    no argument of that call, right before expand_call sets the call up.  */
 int m68k_sibcall_target_regno = STATIC_CHAIN_REGNUM;
+
+/* Like m68k_legitimize_call_address, for sibling calls.  */
 
 rtx
 m68k_legitimize_sibcall_address (rtx x)
@@ -6626,6 +6722,24 @@ output_sibcall (rtx x)
     return "jmp %a0";
 }
 
+/* Implement TARGET_ASM_CAN_OUTPUT_MI_THUNK.  m68k_output_mi_thunk adjusts
+   "this" on the stack, and changes d0 and the static chain register.  So the
+   middle end makes the thunk, as any other function, if "this" is in a
+   register, or if the function is a saveallregs one: the thunk has to be one
+   too.  It does so on AmigaOS also if the thunk can't branch to the
+   function, as with -fbaserel on the 68000: there are no GOT entries.  */
+
+static bool
+m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT, HOST_WIDE_INT,
+			  const_tree function)
+{
+  const_tree fntype = TREE_TYPE (function);
+  rtx target = XEXP (DECL_RTL (const_cast<tree> (function)), 0);
+  return (!m68k_fntype_regparm_p (fntype)
+	  && !lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype))
+	  && (!TARGET_AMIGA || sibcall_operand (target, VOIDmode)));
+}
+
 static void
 m68k_output_mi_thunk (FILE *file, tree thunk ATTRIBUTE_UNUSED,
 		      HOST_WIDE_INT delta, HOST_WIDE_INT vcall_offset,
@@ -8355,7 +8469,9 @@ m68k_sched_indexed_address_bypass_p (rtx_insn *pro, rtx_insn *con)
 /* We generate a two-instructions program at M_TRAMP :
 	movea.l &CHAIN_VALUE,%a0
 	jmp FNADDR
-   where %a0 is the static chain register of FNDECL.  */
+   where %a0 stands for the static chain register of FNDECL, which can also
+   be a data register.  It must be one that calls may change: a caller that
+   only has a pointer doesn't know that it leads to a trampoline.  */
 
 static void
 m68k_trampoline_init (rtx m_tramp, tree fndecl, rtx chain_value)
@@ -8364,10 +8480,17 @@ m68k_trampoline_init (rtx m_tramp, tree fndecl, rtx chain_value)
   rtx mem;
   int chain_regno = REGNO (targetm.calls.static_chain (fndecl, false));
 
-  gcc_assert (ADDRESS_REGNO_P (chain_regno));
+  gcc_assert (INT_REGNO_P (chain_regno));
+  if (!call_used_or_fixed_reg_p (chain_regno))
+    error_at (DECL_SOURCE_LOCATION (fndecl),
+	      "cannot take the address of nested function %qD, whose arguments "
+	      "take all of d0, d1, a0 and a1", fndecl);
 
+  /* movea.l #chain,An or move.l #chain,Dn.  */
   mem = adjust_address (m_tramp, HImode, 0);
-  emit_move_insn (mem, GEN_INT(0x207C + ((chain_regno-8) << 9)));
+  emit_move_insn (mem, GEN_INT ((ADDRESS_REGNO_P (chain_regno)
+				 ? 0x207C : 0x203C)
+				+ ((chain_regno & 7) << 9)));
   mem = adjust_address (m_tramp, SImode, 2);
   emit_move_insn (mem, chain_value);
 
@@ -8503,6 +8626,11 @@ static HARD_REG_SET
 m68k_zero_call_used_regs (HARD_REG_SET need_zeroed_hardregs)
 {
   rtx zero_fpreg = NULL_RTX;
+
+  /* A saveallregs function has restored these: see m68k_fntype_abi.  */
+  if (lookup_attribute ("saveallregs",
+			TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl))))
+    need_zeroed_hardregs &= ~reg_class_contents[FP_REGS];
 
   for (unsigned int regno = 0; regno < FIRST_PSEUDO_REGISTER; regno++)
     if (TEST_HARD_REG_BIT (need_zeroed_hardregs, regno))

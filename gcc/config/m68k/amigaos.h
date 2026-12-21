@@ -98,6 +98,13 @@ amigaos_asm_out_destructor (rtx symbol, int priority);
 #undef  TARGET_ASM_DESTRUCTOR
 #define TARGET_ASM_DESTRUCTOR	amigaos_asm_out_destructor
 
+extern rtx
+amigaos_function_value (const_tree type, const_tree fn_decl_or_type,
+			bool outgoing);
+
+#undef  TARGET_FUNCTION_VALUE
+#define TARGET_FUNCTION_VALUE	amigaos_function_value
+
 
 /* Various ABI issues.  */
 
@@ -212,6 +219,24 @@ do									\
        inlined.  A4-relative, resident and pc-relative code has no	\
        symbol interposition.  */					\
     flag_shlib = 0;							\
+    /* The two entry points need a name each.  */			\
+    if (flag_regparm_stack_entry)					\
+      {									\
+	if (TARGET_SHORT)						\
+	  error ("%<-mregparm-stack-entry%> is not supported with "	\
+		 "%<-mshort%>");					\
+	/* The function would pop only the arguments that its register	\
+	   callers push.  */						\
+	if (TARGET_RTD)							\
+	  error ("%<-mregparm-stack-entry%> is not supported with "	\
+		 "%<-mrtd%>");						\
+	/* The linker sees only the function's own name in an LTO object,	\
+	   and lto1 compiles all callers with the same -mregparm.  */	\
+	if (flag_lto)							\
+	  error ("%<-mregparm-stack-entry%> is not supported with "	\
+		 "%<-flto%>");						\
+	flag_mangle_regparm = 1;					\
+      }									\
     if (flag_sanitize)							\
       error ("%<-fsanitize%> is not supported on this target");		\
     /* Low memory is real here: address 4 holds SysBase, so reading	\

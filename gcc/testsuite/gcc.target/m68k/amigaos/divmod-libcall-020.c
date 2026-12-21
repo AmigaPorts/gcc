@@ -20,4 +20,4 @@ sdivmod (long a, long b, long *r)
 
 /* { dg-final { scan-assembler-times "divul\\.l" 1 } } */
 /* { dg-final { scan-assembler-times "divsl\\.l" 1 } } */
-/* { dg-final { scan-assembler-not "__amigaos_u?divmodsi4|__u?divsi3|__u?modsi3" } } */
+/* { dg-final { scan-assembler-not "__u?divmodsi4|__u?divsi3|__u?modsi3" } } */

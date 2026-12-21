@@ -1,16 +1,41 @@
-# The 68000's 32-bit multiply and divide, and the soft-float compares, weak:
-# a C library may define them too, and comes first on the link line.  The
-# soft-float arithmetic is the C libraries'.
+# The 68000's 32-bit multiply and divide, the 64-bit ones and shifts, the bit
+# counts, and the soft-float compares, arithmetic and conversions, weak: a C
+# library may define them too, and comes first on the link line.
 LIB1ASMSRC = m68k/lb1amigaos.S
-LIB1ASMFUNCS = _mulsi3 _amigaos_udivmodsi _amigaos_divmodsi \
-	_amigaos_udivsi3 _amigaos_umodsi3 _amigaos_divsi3 _amigaos_modsi3 \
-	_amigaos_udivmodsi4 _amigaos_divmodsi4 \
-	_amigaos_eqdf2 _amigaos_ledf2 _amigaos_eqsf2 _amigaos_lesf2
+LIB1ASMFUNCS = _amigaos_mulsi3 _amigaos_udivmodsi4 _amigaos_divmodsi4 \
+	_muldi3 _amigaos_muldi3 _udivdi3 _umoddi3 _divdi3 _moddi3 \
+	_ashldi3 _ashrdi3 _lshrdi3 \
+	_amigaos_clzsi2 _amigaos_ctzsi2 _amigaos_clrsbsi2 \
+	_amigaos_popcountsi2 _amigaos_popcountdi2 _amigaos_paritysi2 \
+	_amigaos_eqdf2 _amigaos_ledf2 _amigaos_unorddf2 \
+	_amigaos_eqsf2 _amigaos_lesf2 _amigaos_unordsf2 \
+	_amigaos_adddf3 _amigaos_muldf3 _amigaos_divdf3 \
+	_amigaos_addsf3 _amigaos_mulsf3 _amigaos_divsf3 \
+	_amigaos_floatsidf _amigaos_floatsisf _amigaos_fixdfsi _amigaos_fixsfsi \
+	_amigaos_extendsfdf2 _amigaos_truncdfsf2 \
+	_amigaos_floatdidf _amigaos_floatdisf _amigaos_fixdfdi _amigaos_fixsfdi
 
+# libgcc2.c's bit counts, which the ones above replace.
+LIB2FUNCS_EXCLUDE += _clzsi2 _clzdi2 _ctzsi2 _ctzdi2 _ffssi2 _ffsdi2 \
+	_clrsbsi2 _clrsbdi2 _popcountsi2 _popcountdi2 _popcount_tab \
+	_paritysi2 _paritydi2
+
+# With the 68881, gcc calls libgcc2.c's conversions of long long, which use it.
+# Without, it calls only the ones above.
+ifeq (,$(findstring __HAVE_68881__,$(shell $(gcc_compile_bare) -dM -E - </dev/null)))
+LIB2FUNCS_EXCLUDE += _floatdidf _floatdisf _floatundidf _floatundisf \
+	_fixdfdi _fixsfdi _fixunsdfdi _fixunssfdi
+endif
+
+# Whether the arithmetic can use an FPU.
+LIB2ADD += $(srcdir)/config/m68k/amigaos-fpu.c
+
+# The conversions with stack arguments, for objects that earlier releases
+# compiled, and those with long double.
 LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	$(srcdir)/config/m68k/fptruncdfsf2.S \
 	$(srcdir)/config/m68k/fpfloatdidf.S \
-	xfpgnulib.c xfpgnulib__unordsf2.c xfpgnulib__unorddf2.c \
+	xfpgnulib.c \
 	xfpgnulib__floatunsidf.c xfpgnulib__floatsidf.c xfpgnulib__floatunsisf.c \
 	xfpgnulib__floatsisf.c xfpgnulib__extendsfdf2.c xfpgnulib__truncdfsf2.c \
 	xfpgnulib__fixdfsi.c xfpgnulib__fixsfsi.c \
@@ -22,14 +47,6 @@ LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	xfpgnulib__cmpxf2.c xfpgnulib__eqxf2.c xfpgnulib__nexf2.c \
 	xfpgnulib__ltxf2.c xfpgnulib__lexf2.c xfpgnulib__gtxf2.c \
 	xfpgnulib__gexf2.c xfpgnulib__pack.c xfpgnulib__unpack.c
-
-xfpgnulib__unordsf2.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __UNORDSF2' > xfpgnulib__unordsf2.c
-	cat $< >> xfpgnulib__unordsf2.c
-
-xfpgnulib__unorddf2.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __UNORDDF2' > xfpgnulib__unorddf2.c
-	cat $< >> xfpgnulib__unorddf2.c
 
 xfpgnulib__floatunsidf.c: $(srcdir)/config/m68k/fpgnulib.c
 	echo '#define __FLOATUNSIDF' > xfpgnulib__floatunsidf.c

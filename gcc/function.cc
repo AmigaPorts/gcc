@@ -2279,7 +2279,9 @@ use_register_for_decl (const_tree decl)
 
   if (!DECL_REGISTER (decl)
 #if defined(TARGET_M68K)
-		&& (!DECL_INCOMING_RTL (decl) || !REG_P (DECL_INCOMING_RTL (decl)))
+		&& (TREE_CODE (decl) != PARM_DECL
+		    || !DECL_INCOMING_RTL (decl)
+		    || !REG_P (DECL_INCOMING_RTL (decl)))
 #endif
   )
     return false;

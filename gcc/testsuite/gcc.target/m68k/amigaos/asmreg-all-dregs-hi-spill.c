@@ -10,6 +10,7 @@
 
 /* { dg-do compile } */
 /* { dg-skip-if "amiga register-parameter ABI" { ! { m68k-*-amigaos* } } } */
+/* { dg-skip-if "the error is followed by an ICE" { gcc_checking } } */
 /* { dg-options "-O2 -m68020 -mlra" } */
 
 typedef short SHORT;

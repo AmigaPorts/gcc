@@ -766,6 +766,8 @@ amigaos_prelink_hook(const_cast<const char **> (LD1_ARGV), (STRIP))
 
 /* An alias is a second symbol with the value of the first.  */
 #define SET_ASM_OP "\t.set\t"
+#define ASM_OUTPUT_DEF_FROM_DECLS(FILE, DECL, TARGET) \
+  amigaos_output_def_from_decls ((FILE), (DECL), (TARGET))
 
 /* 1 if N is a possible register number for a function value.  For
    m68k/SVR4 allow d0, a0, or fp0 as return registers, for integral,

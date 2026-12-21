@@ -36,6 +36,10 @@ a caller and a callee half in every pairing and runs it:
   sas->sas    SAS/C on both sides: checks gen.py's values, and our ld
   plain->sas  gcc without either option calling the _functions SAS/C's
               parameters=both adds for stack callers
+  plain->both gcc without either option calling the _functions that
+              -mregparm-stack-entry adds, with -msasregparm
+  plain->regparm  the same with -mregparm, which uses more registers
+  sas->both   SAS/C calling the @functions of code with both entries
 
 To run these alone, from the toolchain repository (sas/core for one
 group):
