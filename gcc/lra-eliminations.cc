@@ -56,6 +56,7 @@ along with GCC; see the file COPYING3.	If not see
 #include "coretypes.h"
 #include "backend.h"
 #include "target.h"
+#include "common/common-target.h"
 #include "rtl.h"
 #include "tree.h"
 #include "df.h"
@@ -63,6 +64,7 @@ along with GCC; see the file COPYING3.	If not see
 #include "tm_p.h"
 #include "optabs.h"
 #include "regs.h"
+#include "predict.h"
 #include "ira.h"
 #include "recog.h"
 #include "output.h"
@@ -1344,6 +1346,59 @@ init_elim_table (void)
   lra_in_progress = true;
 }
 
+/* A throwing call can end its block before the caller pops arguments.
+   Return true if the outstanding adjustment consists solely of outgoing
+   arguments.  Set CARRY if the next block is the normal continuation.
+
+   On the EH edge the unwinder discards these arguments, as modeled by
+   maybe_record_trace_start_abnormal in dwarf2cfi.cc.  Only the unique
+   fallthrough inherits the adjustment.  */
+static bool
+outgoing_args_at_call_p (basic_block bb, bool &carry)
+{
+  rtx_insn *call = BB_END (bb);
+  if (!CALL_P (call) || SIBLING_CALL_P (call)
+      || cfun->calls_setjmp || cfun->has_nonlocal_label
+      || cfun->calls_alloca || cfun->can_throw_non_call_exceptions
+      || targetm_common.except_unwind_info (&global_options) != UI_DWARF2
+      || maybe_ne (lra_get_insn_recog_data (call)->sp_offset, curr_sp_change))
+    return false;
+
+  bool eh = false, normal = false;
+  edge e;
+  edge_iterator ei;
+  FOR_EACH_EDGE (e, ei, bb->succs)
+    if (e->flags & EDGE_EH)
+      eh = true;
+    else if ((e->flags & EDGE_FALLTHRU) && !(e->flags & EDGE_ABNORMAL)
+	     && e->dest == bb->next_bb && single_pred_p (e->dest)
+	     && e->dest != EXIT_BLOCK_PTR_FOR_FN (cfun))
+      normal = true;
+    else
+      return false;
+  if (!eh || (!normal && !find_reg_note (call, REG_NORETURN, NULL_RTX)))
+    return false;
+
+  /* Check the stack depth recorded for the unwinder independently of
+     the displacement computed by mark_not_eliminable.  */
+  rtx_insn *insn;
+  FOR_BB_INSNS_REVERSE (bb, insn)
+    if (NONDEBUG_INSN_P (insn))
+      if (rtx note = find_reg_note (insn, REG_ARGS_SIZE, NULL_RTX))
+	{
+	  poly_int64 size = get_args_size (note);
+	  if (!known_gt (size, 0)
+	      || maybe_ne (curr_sp_change, STACK_GROWS_DOWNWARD ? -size : size))
+	    return false;
+	  carry = normal;
+	  if (lra_dump_file)
+	    fprintf (lra_dump_file, "  Outgoing arguments at call %d\n",
+		     INSN_UID (call));
+	  return true;
+	}
+  return false;
+}
+
 /* Function for initialization of elimination once per function.  It
    sets up sp offset for each insn.  */
 static void
@@ -1355,9 +1410,21 @@ init_elimination (void)
   class lra_elim_table *ep;
 
   init_elim_table ();
+  /* Without a frame pointer, each push and pop around a throwing call
+     needs its own CFA offset in the unwind table.  Accept that only in
+     functions optimized for speed.  Separate shrink-wrapping can put
+     register saves at the start of any block and computes their stack
+     offsets as if no arguments were outstanding there.  */
+  bool args_at_calls = (!frame_pointer_needed
+			&& optimize_function_for_speed_p (cfun)
+			&& !(flag_shrink_wrap_separate
+			     && targetm.shrink_wrap.get_separate_components));
+  bool carry = false;
   FOR_EACH_BB_FN (bb, cfun)
     {
-      curr_sp_change = 0;
+      if (!carry)
+	curr_sp_change = 0;
+      carry = false;
       stop_to_sp_elimination_p = false;
       FOR_BB_INSNS (bb, insn)
 	if (INSN_P (insn))
@@ -1372,8 +1439,11 @@ init_elimination (void)
 	      }
 	  }
       if (! frame_pointer_needed
-	  && (maybe_ne (curr_sp_change, 0) || stop_to_sp_elimination_p)
-	  && bb->succs && bb->succs->length () != 0)
+	  && EDGE_COUNT (bb->succs)
+	  && (stop_to_sp_elimination_p
+	      || (maybe_ne (curr_sp_change, 0)
+		  && (!args_at_calls
+		      || !outgoing_args_at_call_p (bb, carry)))))
 	for (ep = reg_eliminate; ep < &reg_eliminate[NUM_ELIMINABLE_REGS]; ep++)
 	  if (ep->to == STACK_POINTER_REGNUM)
 	    setup_can_eliminate (ep, false);

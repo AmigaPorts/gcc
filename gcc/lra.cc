@@ -1885,12 +1885,12 @@ push_insns (rtx_insn *from, rtx_insn *to)
 
 /* Set up and return sp offset for insns in range [FROM, LAST].  The offset is
    taken from the BB insn before FROM after simulating its effects,
-   or zero if there is no such insn.  */
+   or OFFSET at block entry.  A block following a throwing call may
+   still have arguments on the stack.  */
 static poly_int64
-setup_sp_offset (rtx_insn *from, rtx_insn *last)
+setup_sp_offset (rtx_insn *from, rtx_insn *last, poly_int64 offset = 0)
 {
   rtx_insn *before = prev_nonnote_nondebug_insn_bb (from);
-  poly_int64 offset = 0;
 
   if (before && INSN_P (before))
     offset = lra_update_sp_offset (PATTERN (before),
@@ -1946,7 +1946,8 @@ lra_process_new_insns (rtx_insn *insn, rtx_insn *before, rtx_insn *after,
 	copy_reg_eh_region_note_forward (insn, before, NULL);
       emit_insn_before (before, insn);
       poly_int64 old_sp_offset = lra_get_insn_recog_data (insn)->sp_offset;
-      poly_int64 new_sp_offset = setup_sp_offset (before, PREV_INSN (insn));
+      poly_int64 new_sp_offset
+	= setup_sp_offset (before, PREV_INSN (insn), old_sp_offset);
       if (maybe_ne (old_sp_offset, new_sp_offset))
 	{
 	  if (lra_dump_file != NULL)
