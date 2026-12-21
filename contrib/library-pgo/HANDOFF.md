@@ -1,12 +1,16 @@
 # AmigaOS library PGO handoff
 
+**Update:** [A3000 results](A3000.md) and [hardware timing instructions](README.md#hardware-timing) supersede the original hardware plan below.
+
+## Original Windows handoff
+
 Read this first when resuming on the machine with the real Amiga.
 The working branch is `work/library-pgo` in `AmigaPorts/gcc`. The user
 requested a branch without a pull request. Keep the work on that branch.
 The main question is whether a small maintainable change to library builds
 can make ordinary Amiga programs faster on real machines.
 
-**No physical A3000 measurements have been taken for this branch.**
+**The original Windows trials did not include physical measurements.**
 The previous host ran Windows, a cross compiler and volamos. Local
 A3000-named disks and a WinUAE serial capture script were emulator
 resources. Do not count those as hardware access. The next host is
@@ -197,7 +201,7 @@ separately. Only a passing run produces a top-level pgo.specs.
 
 ### Target compatibility
 
-The selective command currently offers 68000 and 68040. A stock 68030
+The original selective command offered 68000 and 68040. A stock 68030
 A3000 must not be given a 68040 binary. Start with 68000 code for a
 compatibility run. Confirm the actual processor before choosing any
 more specific target. The 68000 timing on a 68060 would still be a
@@ -256,7 +260,7 @@ rare error cases out of the training distribution.
 
 ### Measure what the user cares about
 
-The present workload has no internal hardware timer. A successful launch
+The original workload had no internal hardware timer. A successful launch
 alone gives no useful performance measurement. Check the next host for
 an existing trusted timing harness before writing another one. If needed,
 add a separate benchmark mode or a small companion program that measures
