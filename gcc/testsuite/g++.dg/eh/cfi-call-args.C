@@ -2,6 +2,7 @@
    stack arguments.  */
 /* { dg-do run } */
 /* { dg-options "-O2 -fexceptions -fomit-frame-pointer -fno-asynchronous-unwind-tables -fno-dwarf2-cfi-asm -fdump-rtl-dwarf2" } */
+/* { dg-additional-options "-mno-accumulate-outgoing-args" { target ia32 } } */
 /* The ten pushed arguments of the call in forward must leave only the
    last CFA offset.  */
 /* { dg-final { scan-rtl-dump "Removed a CFA offset superseded" "dwarf2" { target { m68k*-*-* || ia32 } } } } */
