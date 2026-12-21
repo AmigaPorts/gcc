@@ -1,5 +1,5 @@
 /* { dg-do run } */
-/* { dg-options "-O2 -m68020-60" } */
+/* { dg-options "-O2" } */
 /* Only a proven constant displacement fixes the copy direction.  */
 
 static unsigned char a[4200] __attribute__ ((aligned (4)));
