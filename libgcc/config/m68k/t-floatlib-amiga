@@ -15,10 +15,11 @@ LIB1ASMFUNCS = _amigaos_mulsi3 _amigaos_udivmodsi4 _amigaos_divmodsi4 \
 	_amigaos_extendsfdf2 _amigaos_truncdfsf2 \
 	_amigaos_floatdidf _amigaos_floatdisf _amigaos_fixdfdi _amigaos_fixsfdi
 
-# libgcc2.c's bit counts, which the ones above replace.
+# libgcc2.c's bit counts and conversions to unsigned int, which the ones above
+# replace.
 LIB2FUNCS_EXCLUDE += _clzsi2 _clzdi2 _ctzsi2 _ctzdi2 _ffssi2 _ffsdi2 \
 	_clrsbsi2 _clrsbdi2 _popcountsi2 _popcountdi2 _popcount_tab \
-	_paritysi2 _paritydi2
+	_paritysi2 _paritydi2 _fixunsdfsi _fixunssfsi
 
 # With the 68881, gcc calls libgcc2.c's conversions of long long, which use it.
 # Without, it calls only the ones above.
@@ -30,15 +31,13 @@ endif
 # Whether the arithmetic can use an FPU.
 LIB2ADD += $(srcdir)/config/m68k/amigaos-fpu.c
 
-# The conversions with stack arguments, for objects that earlier releases
-# compiled, and those with long double.
+# The long double functions, and __extendsfdf2 and __truncdfsf2 with stack
+# arguments, which two of them call.
 LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	$(srcdir)/config/m68k/fptruncdfsf2.S \
 	$(srcdir)/config/m68k/fpfloatdidf.S \
 	xfpgnulib.c \
-	xfpgnulib__floatunsidf.c xfpgnulib__floatsidf.c xfpgnulib__floatunsisf.c \
-	xfpgnulib__floatsisf.c xfpgnulib__extendsfdf2.c xfpgnulib__truncdfsf2.c \
-	xfpgnulib__fixdfsi.c xfpgnulib__fixsfsi.c \
+	xfpgnulib__extendsfdf2.c xfpgnulib__truncdfsf2.c \
 	xfpgnulib__unordxf2.c xfpgnulib__extenddfxf2.c xfpgnulib__truncxfdf2.c \
 	xfpgnulib__extendsfxf2.c xfpgnulib__truncxfsf2.c xfpgnulib__floatsixf.c \
 	xfpgnulib__floatunsixf.c xfpgnulib__fixxfsi.c \
@@ -47,22 +46,6 @@ LIB2ADD += $(srcdir)/config/m68k/fpextendsfdf2.S \
 	xfpgnulib__cmpxf2.c xfpgnulib__eqxf2.c xfpgnulib__nexf2.c \
 	xfpgnulib__ltxf2.c xfpgnulib__lexf2.c xfpgnulib__gtxf2.c \
 	xfpgnulib__gexf2.c xfpgnulib__pack.c xfpgnulib__unpack.c
-
-xfpgnulib__floatunsidf.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __FLOATUNSIDF' > xfpgnulib__floatunsidf.c
-	cat $< >> xfpgnulib__floatunsidf.c
-
-xfpgnulib__floatsidf.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __FLOATSIDF' > xfpgnulib__floatsidf.c
-	cat $< >> xfpgnulib__floatsidf.c
-
-xfpgnulib__floatunsisf.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __FLOATUNSISF' > xfpgnulib__floatunsisf.c
-	cat $< >> xfpgnulib__floatunsisf.c
-
-xfpgnulib__floatsisf.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __FLOATSISF' > xfpgnulib__floatsisf.c
-	cat $< >> xfpgnulib__floatsisf.c
 
 xfpgnulib__extendsfdf2.c: $(srcdir)/config/m68k/fpgnulib.c \
 		$(srcdir)/config/m68k/t-floatlib-amiga
@@ -79,14 +62,6 @@ xfpgnulib__truncdfsf2.c: $(srcdir)/config/m68k/fpgnulib.c \
 	echo '#define __truncdfsf2 __truncdfsf2_slow' >> xfpgnulib__truncdfsf2.c
 	echo '#endif' >> xfpgnulib__truncdfsf2.c
 	cat $< >> xfpgnulib__truncdfsf2.c
-
-xfpgnulib__fixdfsi.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __FIXDFSI' > xfpgnulib__fixdfsi.c
-	cat $< >> xfpgnulib__fixdfsi.c
-
-xfpgnulib__fixsfsi.c: $(srcdir)/config/m68k/fpgnulib.c
-	echo '#define __FIXSFSI' > xfpgnulib__fixsfsi.c
-	cat $< >> xfpgnulib__fixsfsi.c
 
 xfpgnulib__unordxf2.c: $(srcdir)/config/m68k/fpgnulib.c
 	echo '#define EXTFLOAT' > xfpgnulib__unordxf2.c
