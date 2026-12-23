@@ -1489,6 +1489,49 @@ m68k_output_block_copy_loop (rtx *operands)
   return "";
 }
 
+/* Output the insn m68k_strlen_end: a loop that leaves OPERANDS[0] after the
+   terminator of the string it points to.  */
+const char *
+m68k_output_strlen_loop (rtx *operands)
+{
+  rtx xops[2];
+
+  xops[0] = gen_rtx_MEM (QImode, gen_rtx_POST_INC (SImode, operands[0]));
+  xops[1] = gen_label_rtx ();
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (xops[1]));
+  output_asm_insn ("tst%.b %0\n\tjne %l1", xops);
+  return "";
+}
+
+/* Output the insns m68k_strcmp and m68k_strncmp: compare the strings at S1
+   and S2, and set RESULT to the difference of the first two characters that
+   differ, or to 0.  CHAR2 holds the character of S2.  COUNT is NULL or the
+   largest number of characters to compare, minus 1.  */
+const char *
+m68k_output_strcmp_loop (rtx result, rtx s1, rtx s2, rtx char2, rtx count)
+{
+  rtx xops[7];
+
+  xops[0] = result;
+  xops[1] = char2;
+  xops[2] = gen_rtx_MEM (QImode, gen_rtx_POST_INC (SImode, s1));
+  xops[3] = gen_rtx_MEM (QImode, gen_rtx_POST_INC (SImode, s2));
+  xops[4] = gen_label_rtx ();
+  xops[5] = gen_label_rtx ();
+  xops[6] = count;
+  output_asm_insn ("moveq #0,%0\n\tmoveq #0,%1", xops);
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (xops[4]));
+  output_asm_insn ("move%.b %3,%1\n\tmove%.b %2,%0\n\tjeq %l5\n\t"
+		   "cmp%.b %1,%0", xops);
+  output_asm_insn (count ? "dbne %6,%l4" : "jeq %l4", xops);
+  (*targetm.asm_out.internal_label) (asm_out_file, "L",
+				     CODE_LABEL_NUMBER (xops[5]));
+  output_asm_insn ("sub%.l %1,%0", xops);
+  return "";
+}
+
 /* A MEM_REF for a string builtin often names a pointer SSA_NAME,
    even for a constant offset from another pointer.  Only look through
    an actual pointer addition.  A MEM with an unknown offset may have

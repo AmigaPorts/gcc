@@ -874,6 +874,14 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       param_strcpy_to_memcpy_max_length, 256);
 
+  /* From -O2, a strcmp, strncmp or memcmp with a constant string compares
+     up to 5 characters with immediates, without a loop or a call.  The
+     terminator counts too, if it is compared: strncmp (s, "false", 5) is 5
+     characters, and strcmp (s, "false") is 6.  The limit is not 6 because
+     that strcmp takes 36 bytes with the loop, and 114 without.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       param_builtin_string_cmp_inline_length, 5);
+
   /* The macro-fusion pairs only matter to the 68060's sched2, which keeps
      them together itself.  pass_dep_fusion would build RTL-SSA twice for
      every function, on any CPU, to move nothing.  */

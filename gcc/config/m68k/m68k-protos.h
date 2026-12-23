@@ -41,6 +41,8 @@ extern const char *output_move_const_double (rtx *);
 extern const char *output_btst (rtx *, rtx, rtx, rtx_insn *, int);
 extern const char *output_scc_di (rtx, rtx, rtx, rtx);
 extern const char *m68k_output_block_copy_loop (rtx *);
+extern const char *m68k_output_strlen_loop (rtx *);
+extern const char *m68k_output_strcmp_loop (rtx, rtx, rtx, rtx, rtx);
 extern const char *output_addsi3 (rtx *);
 extern bool m68k_add_dest_ok_p (rtx *);
 extern const char *m68k_output_atomic_op (rtx_code, machine_mode, rtx *);
