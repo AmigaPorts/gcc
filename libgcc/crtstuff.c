@@ -259,6 +259,13 @@ STATIC func_ptr __DTOR_LIST__[1]
   __attribute__((section(".dtors"), aligned(__alignof__(func_ptr))))
   = { (func_ptr) (-1) };
 #endif /* __DTOR_LIST__ alternatives */
+
+#if defined (__MORPHOS__) && defined (HIDDEN_DTOR_LIST_END)
+/* Match the section in crtend.o.  The marker is outside the r13-relative
+   data area and must not be accessed with a DREL relocation.  */
+extern func_ptr __DTOR_END__[]
+  __attribute__ ((section (".dtors"), visibility ("hidden")));
+#endif
 #endif /* USE_INITFINI_ARRAY */
 
 #ifdef USE_EH_FRAME_REGISTRY
@@ -402,7 +409,9 @@ __do_global_dtors_aux (void)
   {
     /* Safer version that makes sure only .dtors function pointers are
        called even if the static variable is maliciously changed.  */
+#ifndef __MORPHOS__
     extern func_ptr __DTOR_END__[] __attribute__((visibility ("hidden")));
+#endif
     static size_t dtor_idx;
     const size_t max_idx = __DTOR_END__ - __DTOR_LIST__ - 1;
     func_ptr *dtor_list;

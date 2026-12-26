@@ -1,5 +1,5 @@
 /* { dg-do link { target powerpc-*-morphos* } } */
-/* { dg-options "-O2 -mclib=ixemul" } */
+/* { dg-options "-O2 -mclib=ixemul -mbaserel32" } */
 
 /* Both MorphOS startup libraries call __fini.  Its destructor loop counts
    entries from crtbegin's local sentinel up to crtend's terminator.
