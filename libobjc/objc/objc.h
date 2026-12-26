@@ -51,8 +51,13 @@ extern "C" {
 
    Important: this could change and we could switch to 'typedef bool
    BOOL' in the future.  Do not depend on the type of BOOL.  */
+
+#if defined (__MORPHOS__) || defined (__WARPOS__) || defined (__amigaos4__)
+#include <exec/types.h>
+#else
 #undef BOOL
 typedef unsigned char  BOOL;
+#endif
 
 #define YES   (BOOL)1
 #define NO    (BOOL)0
