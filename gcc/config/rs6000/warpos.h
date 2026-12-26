@@ -93,28 +93,41 @@
 %{fvec:-maltivec -include altivec.h} %{fno-vec:-mno-altivec} \
 %<fvec %<fno-vec "
 
+/* Local Objective-C catch types use .LDFCM references.  Put them in
+   separate sections so the linker can collect them in the same hunk
+   as the exception tables, as required for PC-relative relocations.  */
 #define SUB3TARGET_OVERRIDE_OPTIONS                                   \
-do                                                                     \
-{                                                                      \
-  if (TARGET_ALTIVEC)                                                  \
-  {                                                                    \
-    rs6000_altivec_abi = 1;                                            \
-    TARGET_ALTIVEC_VRSAVE = 1;                                         \
-  }                                                                    \
-} while (0)
+  do                                                                  \
+    {                                                                 \
+      if (TARGET_ALTIVEC)                                             \
+	{                                                             \
+	  rs6000_altivec_abi = 1;                                     \
+	  TARGET_ALTIVEC_VRSAVE = 1;                                  \
+	}                                                             \
+      if (flag_objc_exceptions && !OPTION_SET_P (flag_data_sections))  \
+	flag_data_sections = 1;                                       \
+    }                                                                 \
+  while (0)
 
-/* Search the relocatable SDK in the configured sysroot.  */
-#undef  CPP_OS_DEFAULT_SPEC
-#define CPP_OS_DEFAULT_SPEC "\
-%{!nostdinc:-nostdinc \
--I%R/ppc-warpos/newlib/include \
-%{!nostdinc++:-I%R/ppc-warpos/newlib/include/c++} \
--I%R/ppc-warpos/os-includeppc \
--I%R/ppc-warpos/include \
--I%R/ppc-warpos/include/sdl \
--I%R/ppc-warpos/netinclude \
--I%R/ppc-warpos/gcc-include} \
--D__PPC__ -DWARPUP -DNEWLIB"
+/* Use the compiler's own headers before the SDK, which ships an older
+   set of Objective-C headers.  Only the SDK directories follow --sysroot.
+   Let the preprocessor handle -nostdinc and -nostdinc++ normally.  */
+#undef INCLUDE_DEFAULTS
+#define INCLUDE_DEFAULTS                                              \
+  {                                                                   \
+    { GCC_INCLUDE_DIR, "GCC", 0, 0, 0, 0 },                           \
+    { "/ppc-warpos/newlib/include", 0, 0, 1, 1, 0 },                   \
+    { "/ppc-warpos/newlib/include/c++", 0, 1, 1, 1, 0 },               \
+    { "/ppc-warpos/os-includeppc", 0, 0, 1, 1, 0 },                    \
+    { "/ppc-warpos/include", 0, 0, 1, 1, 0 },                          \
+    { "/ppc-warpos/include/sdl", 0, 0, 1, 1, 0 },                      \
+    { "/ppc-warpos/netinclude", 0, 0, 1, 1, 0 },                       \
+    { "/ppc-warpos/gcc-include", 0, 0, 1, 1, 0 },                      \
+    { 0, 0, 0, 0, 0, 0 }                                             \
+  }
+
+#undef CPP_OS_DEFAULT_SPEC
+#define CPP_OS_DEFAULT_SPEC "-D__PPC__ -DWARPUP -DNEWLIB"
 
 #undef LINK_SPEC
 #define LINK_SPEC "\
