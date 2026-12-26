@@ -2416,6 +2416,14 @@ m68k_ok_for_sibcall_p (tree decl, tree exp)
        undefined if it is calling an interrupt function.  */
     return true;
 
+  /* An interrupt handler restores every register it used before the
+     jump, the call-clobbered ones too, so a target that
+     m68k_legitimize_sibcall_address loads into a0 or a1 (a direct call
+     that m68k_symbolic_jump cannot branch to: -m68000 with -fbaserel,
+     -resident, -fpic or -mpcrel) would be overwritten by the restore.  */
+  if (kind == m68k_fk_interrupt_handler && m68k_symbolic_jump == NULL)
+    return false;
+
   /* Otherwise we can only sibcall if the function kind is known to be
      the same.  */
   if (decl && m68k_get_function_kind (decl) == kind)
