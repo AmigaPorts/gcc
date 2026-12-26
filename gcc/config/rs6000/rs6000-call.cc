@@ -643,6 +643,17 @@ init_cumulative_args (CUMULATIVE_ARGS *cum, tree fntype,
 	       cum->prototype, cum->nargs_prototype);
     }
 
+#ifdef CALL_LINEARVARARGS
+  /* With no named parameters there is no last named argument for
+     rs6000_function_arg_advance_1 to move past the argument registers.  */
+  if ((cum->call_cookie & CALL_LINEARVARARGS)
+      && cum->stdarg && cum->nargs_prototype == 0)
+    {
+      cum->sysv_gregno = GP_ARG_MAX_REG + 1;
+      cum->fregno = FP_ARG_V4_MAX_REG + 1;
+    }
+#endif
+
 #ifdef HAVE_AS_GNU_ATTRIBUTE
   if (TARGET_ELF && (TARGET_64BIT || DEFAULT_ABI == ABI_V4))
     {
