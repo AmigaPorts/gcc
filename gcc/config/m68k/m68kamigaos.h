@@ -31,6 +31,11 @@ along with GCC; see the file COPYING3.  If not see
 #undef HAVE_GAS_CFI_PERSONALITY_DIRECTIVE
 #define HAVE_GAS_CFI_PERSONALITY_DIRECTIVE false
 
+/* gas shortens the location advances in .eh_frame, unless it gets
+   --traditional-format.  The configure probe takes it for one that does it
+   wrong: it doesn't expect a hunk's padding to 4 bytes.  */
+#undef USE_AS_TRADITIONAL_FORMAT
+
 /* The hunk format has no symbol visibility.  The configure probe only
    tests .hidden, which gas accepts as a no-op, but .internal errors out;
    drop the whole feature so the visibility attribute warns and is
