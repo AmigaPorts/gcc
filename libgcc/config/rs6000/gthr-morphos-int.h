@@ -176,12 +176,13 @@ cond_prepare_wait (__gthread_cond_t *_gthr_cond, __gthread_mutex_t *_gthr_mutex,
 	return signal;
 }
 
-static inline void
+static inline int
 cond_block (__gthread_cond_t *_gthr_cond, __gthread_mutex_t *_gthr_mutex,
 	    struct CondWaiter *waiter)
 {
 	__internal_cond_t *__cond = (__internal_cond_t *) _gthr_cond;
 	__internal_mutex_t *__mutex = (__internal_mutex_t *) _gthr_mutex;
+	int notified;
 
 	/* add it to the end of the list */
 	ObtainSemaphore(&__cond->u1.__sem);
@@ -194,15 +195,17 @@ cond_block (__gthread_cond_t *_gthr_cond, __gthread_mutex_t *_gthr_mutex,
 
 	Wait(waiter->sigmask);
 
-	/* A timeout can wake us without a notifier removing our node.
-	   Dequeue before blocking on the caller's mutex.  */
+	/* Only the notifier clears mln_Succ.  Decide who claimed this
+	   waiter before the timer can expire while we relock the mutex.  */
 	ObtainSemaphore(&__cond->u1.__sem);
-	if (waiter->node.mln_Succ != NULL)
+	notified = waiter->node.mln_Succ == NULL;
+	if (!notified)
 		noderemove(&waiter->node);
 	ReleaseSemaphore(&__cond->u1.__sem);
 
 	__gthr_morphos_mutex_lock(_gthr_mutex);
 	__mutex->incond--;
+	return notified;
 }
 
 #endif /* GCC_GTHR_MORPHOS_INT_H */

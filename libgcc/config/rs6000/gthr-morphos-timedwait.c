@@ -38,7 +38,7 @@ int __gthr_morphos_cond_timedwait (__gthread_cond_t *_gthr_cond,
 	BYTE signal;
 	struct MsgPort mp;
 	struct timerequest tr;
-	int rc = 0;
+	int notified, rc = 0;
 	SIG_DEF
 
 	if (abs_timeout == NULL)
@@ -75,15 +75,13 @@ int __gthr_morphos_cond_timedwait (__gthread_cond_t *_gthr_cond,
 	UNIXTIME_TO_AMIGATIME(&tr.tr_time, &tr.tr_time);
 	SendIO((APTR) &tr);
 
-	cond_block (_gthr_cond, _gthr_mutex, &waiter);
+	notified = cond_block (_gthr_cond, _gthr_mutex, &waiter);
 
-	if(CheckIO((APTR) &tr))
+	if (!CheckIO ((APTR) &tr))
+		AbortIO ((APTR) &tr);
+	else if (!notified)
 		rc = ETIMEDOUT;
-	else {
-		AbortIO((APTR) &tr);
-		WaitIO((APTR) &tr);
-	}
-
+	WaitIO ((APTR) &tr);
 	CloseDevice((APTR) &tr);
 
 	if(signal != SIGBREAKB_CTRL_F)
