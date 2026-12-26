@@ -15421,7 +15421,7 @@ rs6000_assemble_integer (rtx x, unsigned int size, int aligned_p)
   return default_assemble_integer (x, size, aligned_p);
 }
 
-#ifdef RS6000_DREL
+#if defined (RS6000_DREL) || defined (TARGET_WARPOS)
 /* Implement `TARGET_ADDR_SPACE_ZERO_ADDRESS_VALID'. Fixes loading
    SysBase from address 4. */
 
