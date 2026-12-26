@@ -197,8 +197,8 @@ m68k_sibcall_args_are_incoming (const struct m68k_args *cum, tree exp,
  * any other register is ok when it is the incoming value of the same
  * register (m68k_sibcall_args_are_incoming).
  * A target that is not a direct call m68k_symbolic_jump can branch to (an
- * indirect call, or a direct one with -m68000 -fbaserel, -resident or
- * -mpcrel) is loaded into an address register of its own by
+ * indirect call, or a direct one with -m68000 -mpcrel) is loaded into an
+ * address register of its own by
  * m68k_legitimize_sibcall_address: STATIC_CHAIN_REGNUM (a0 on AmigaOS)
  * unless an argument lives there, then the other scratch address register.
  * With arguments in both a0 and a1 there is no register left for the
