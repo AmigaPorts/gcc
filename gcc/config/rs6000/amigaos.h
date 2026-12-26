@@ -189,8 +189,14 @@ ASM_OPT_ANY
 #define BASE_GCC_SPEC "/GCC/"
 #define BASE_SDK_SPEC "/SDK/"
 #else
+/* A cross toolchain built with --with-sysroot=PREFIX/. carries its SDK
+   with it.  Use the driver's relocated sysroot for both search paths.  */
+#ifdef TARGET_SYSTEM_ROOT_RELOCATABLE
+#define BASE_GCC_SPEC "%R/"
+#else
 #define BASE_GCC_SPEC EXEC_PREFIX
-#define BASE_SDK_SPEC EXEC_PREFIX "ppc-amigaos/SDK/"
+#endif
+#define BASE_SDK_SPEC BASE_GCC_SPEC "ppc-amigaos/SDK/"
 #endif
 
 #define LIB_SUBDIR_TYPE_SPEC "\
