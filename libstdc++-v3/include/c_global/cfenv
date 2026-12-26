@@ -40,7 +40,7 @@
 #include <bits/c++config.h>
 
 #if _GLIBCXX_HAVE_FENV_H
-# ifdef __amigaos4__
+# if defined(__amigaos4__) || defined(__MORPHOS__)
 // Skip an installed libstdc++ fenv.h forwarding header.
 #  include_next <fenv.h>
 # else

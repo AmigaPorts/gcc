@@ -78,6 +78,12 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include "objc/thr.h"               /* For objc_mutex_loc() and similar */
 #include "objc-private/objc-sync.h" /* For __objc_sync_init() */
 
+/* Allow the MorphOS OB framework to override the GNU runtime locks.  */
+#ifdef __MORPHOS__
+#pragma weak objc_sync_enter
+#pragma weak objc_sync_exit
+#endif
+
 /* We have 32 pools of locks, each of them protected by its own
    protection lock.  It's tempting to increase this number to reduce
    contention; but in our tests it is high enough.  */

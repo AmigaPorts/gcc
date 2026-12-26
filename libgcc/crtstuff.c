@@ -157,6 +157,10 @@ call_ ## FUNC (void)					\
 # define USE_TM_CLONE_REGISTRY 0
 #endif
 
+#ifdef __MORPHOS__
+extern const char __EH_FRAME_BEGIN__[];
+#endif
+
 /* We do not want to add the weak attribute to the declarations of these
    routines in unwind-dw2-fde.h because that will cause the definition of
    these symbols to be weak as well.
@@ -373,6 +377,18 @@ extern void __cxa_finalize (void *) TARGET_ATTRIBUTE_WEAK;
 
    This routine does not need to be run if none of the following clauses are
    true, as it will not do anything, so can be removed.  */
+
+#if defined(__MORPHOS__) && !defined(DTOR_LIST_END) \
+  && defined(HIDDEN_DTOR_LIST_END)
+func_ptr __DTOR_END__[] __attribute__ ((used,
+#ifndef __LIBGCC_DTORS_SECTION_ASM_OP__
+					section (".dtors"),
+#endif
+					aligned (sizeof (func_ptr)),
+					visibility ("hidden")))
+  = { (func_ptr) 0 };
+#endif
+
 #if defined(CRTSTUFFS_O) || !defined(FINI_ARRAY_SECTION_ASM_OP) \
   || USE_TM_CLONE_REGISTRY || defined(USE_EH_FRAME_REGISTRY)
 static void __attribute__((used))
@@ -397,7 +413,9 @@ __do_global_dtors_aux (void)
   {
     /* Safer version that makes sure only .dtors function pointers are
        called even if the static variable is maliciously changed.  */
+#ifndef __MORPHOS__
     extern func_ptr __DTOR_END__[] __attribute__((visibility ("hidden")));
+#endif
     static size_t dtor_idx;
     const size_t max_idx = __DTOR_END__ - __DTOR_LIST__ - 1;
     func_ptr *dtor_list;
@@ -433,6 +451,11 @@ __do_global_dtors_aux (void)
   if (__deregister_frame_info)
     __deregister_frame_info (__EH_FRAME_BEGIN__);
 #endif
+#endif
+
+#ifdef __MORPHOS__
+  if (__deregister_frame_info)
+    __deregister_frame_info (__EH_FRAME_BEGIN__);
 #endif
 
   completed = 1;
@@ -631,6 +654,7 @@ DTOR_LIST_END;
 #ifdef __LIBGCC_DTORS_SECTION_ASM_OP__
 asm (__LIBGCC_DTORS_SECTION_ASM_OP__);
 #endif
+#ifndef __MORPHOS__
 func_ptr __DTOR_END__[1]
   __attribute__ ((used,
 #ifndef __LIBGCC_DTORS_SECTION_ASM_OP__
@@ -638,6 +662,7 @@ func_ptr __DTOR_END__[1]
 #endif
 		  aligned(__alignof__(func_ptr)), visibility ("hidden")))
   = { (func_ptr) 0 };
+#endif
 #elif defined(__LIBGCC_DTORS_SECTION_ASM_OP__)
 asm (__LIBGCC_DTORS_SECTION_ASM_OP__);
 STATIC func_ptr __DTOR_END__[1]
@@ -692,9 +717,24 @@ func_ptr __TMC_END__[]
 static void __attribute__((used))
 __do_global_ctors_aux (void)
 {
+#ifdef __MORPHOS__
+  if (__register_frame_info)
+  {
+    static struct object object;
+    __register_frame_info (__EH_FRAME_BEGIN__, &object);
+  }
+  func_ptr *p = __CTOR_END__ - 1;
+  func_ptr f;
+  while((f = *p) != (func_ptr) -1)
+  {
+    f ();
+    p--;
+  }
+#else
   func_ptr *p;
   for (p = __CTOR_END__ - 1; *p != (func_ptr) -1; p--)
     (*p) ();
+#endif
 }
 
 /* Stick a call to __do_global_ctors_aux into the .init section.  */

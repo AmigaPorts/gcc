@@ -200,6 +200,11 @@ case "${target}" in
         esac
 	;;
 
+  *-*-morphos*)
+	# OS support for atomic primitives.
+	config_path="${config_path} morphos"
+	;;
+
   *-*-rtems*)
 	XCFLAGS="${configure_tgt_pre_target_cpu_XCFLAGS}"
 	config_path="rtems"

@@ -380,7 +380,11 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     _M_coalesce(const locale& __base, const locale& __add, category __cat);
 
 #if _GLIBCXX_USE_CXX11_ABI
+#ifdef __MORPHOS__
+static const id* _S_twinned_facets[];
+#else
     static const id* const _S_twinned_facets[];
+#endif
 #endif
   };
 

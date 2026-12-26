@@ -620,11 +620,13 @@ init_cumulative_args (CUMULATIVE_ARGS *cum, tree fntype,
 	}
     }
 
+#ifdef CALL_LINEARVARARGS
   /* AmigaOS4: Check if either libcall or linear varargs, set appropriate cookie */
   if (fntype && (lookup_attribute ("libcall", TYPE_ATTRIBUTES (fntype))))
     cum->call_cookie |= CALL_LINEARVARARGS;
   if (fntype && (lookup_attribute ("linearvarargs", TYPE_ATTRIBUTES (fntype))))
     cum->call_cookie |= CALL_LINEARVARARGS;
+#endif
 
   if (TARGET_DEBUG_ARG)
     {
@@ -1291,6 +1293,7 @@ rs6000_function_arg_advance_1 (CUMULATIVE_ARGS *cum, machine_mode mode,
 	}
     }
 
+#ifdef CALL_LINEARVARARGS
   /*  If the function has the linearvarargs attribute and this argument
    to advance over is the last non-vararg argument, then advance over
    all registers, so that the overflow area is hit immediately. */
@@ -1299,6 +1302,7 @@ rs6000_function_arg_advance_1 (CUMULATIVE_ARGS *cum, machine_mode mode,
       cum->sysv_gregno = GP_ARG_MAX_REG + 1;
       cum->fregno = FP_ARG_V4_MAX_REG + 1;
     }
+#endif
 }
 
 void
@@ -2543,6 +2547,7 @@ rs6000_va_start (tree valist, rtx nextarg)
   n_fpr = MIN (crtl->args.info.fregno - FP_ARG_MIN_REG,
 	       FP_ARG_NUM_REG);
 
+#ifdef CALL_LINEARVARARGS
   /* For linearvarargs functions, immediately increase the fpr
      and gpr count to the maximum value, so that va_arg will look
      only at the stack. */
@@ -2551,6 +2556,7 @@ rs6000_va_start (tree valist, rtx nextarg)
 	n_gpr = GP_ARG_NUM_REG;
 	n_fpr = FP_ARG_NUM_REG;
     }
+#endif
 
   if (TARGET_DEBUG_ARG)
     fprintf (stderr, "va_start: words = " HOST_WIDE_INT_PRINT_DEC", n_gpr = "

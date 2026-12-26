@@ -47,7 +47,9 @@
 
 #if HAVE_SYS_MMAN_H
 #include <sys/mman.h>
-#else
+#endif
+
+#if !HAVE_SYS_MMAN_H || defined (__MORPHOS__)
 #include <stdint.h>
 #endif
 
