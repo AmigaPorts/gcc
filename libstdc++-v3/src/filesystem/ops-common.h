@@ -736,6 +736,9 @@ _GLIBCXX_BEGIN_NAMESPACE_FILESYSTEM
   get_temp_directory_from_env(error_code& ec) noexcept
   {
     ec.clear();
+#if defined(__MORPHOS__) && defined(__libnix__)
+    return "T:";
+#else
     for (auto env : { "TMPDIR", "TMP", "TEMP", "TEMPDIR" })
       {
 #if _GLIBCXX_HAVE_SECURE_GETENV
@@ -747,6 +750,7 @@ _GLIBCXX_BEGIN_NAMESPACE_FILESYSTEM
 	  return tmpdir;
       }
     return "/tmp";
+#endif
   }
 #endif
 

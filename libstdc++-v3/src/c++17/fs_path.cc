@@ -84,9 +84,9 @@ struct path::_Parser
     const size_t len = input.size();
 
     /* From the MorphOS SDK */
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
     // look for root name (:)
-    if (input[0] == ':')
+    if (len && input[0] == ':')
     {
         // got root directory
         root.first.str = input.substr(0, 1);
@@ -190,7 +190,7 @@ struct path::_Parser
     if (pos != input.npos)
       {
     /* From the MorphOS SDK */
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
     // foo/bar////bleh
     // =>
     // 1. "foo" 2, "bar///" 3. "bleh"
@@ -1083,7 +1083,7 @@ path::operator+=(const path& p)
 	  ++it;
 	}
     }
-#ifndef __amigaos4__
+#if !defined(__amigaos4__) && !(defined(__MORPHOS__) && defined(__libnix__))
   else if (is_dir_sep(_M_pathname.back()) && _M_type() == _Type::_Multi
       && _M_cmpts.back()._M_type() == _Type::_Filename)
     orig_filenamelen = 0; // current path has empty filename at end
@@ -1805,7 +1805,7 @@ namespace
 {
   inline bool is_dot(fs::path::value_type c)
   {
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
       return c == '\0';
 #else
       return c == dot;
@@ -1815,7 +1815,7 @@ namespace
   inline bool is_dot(const fs::path& path)
   {
     const auto& filename = path.native();
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
     return filename.size() == 0;
 #else
     return filename.size() == 1 && is_dot(filename[0]);
@@ -1825,7 +1825,7 @@ namespace
   inline bool is_dotdot(const fs::path& path)
   {
     const auto& filename = path.native();
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
     return filename.size() == 1 && filename[0] == '/';
 #else
     return filename.size() == 2 && is_dot(filename[0]) && is_dot(filename[1]);
@@ -1924,7 +1924,7 @@ path::lexically_normal() const
 	ret /= p;
     }
 
-#ifndef __amigaos4__
+#if !defined(__amigaos4__) && !(defined(__MORPHOS__) && defined(__libnix__))
   if (ret._M_cmpts.size() >= 2)
     {
       auto back = std::prev(ret.end());
@@ -1966,7 +1966,7 @@ path::lexically_relative(const path& base) const
 	return ret;
 #endif
   if (a == end() && b == base.end())
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
     ret = "";
 #else
     ret = ".";
@@ -1983,14 +1983,14 @@ path::lexically_relative(const path& base) const
 	++n;
     }
     if (n == 0 && (a == end() || a->empty()))
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
     ret = "";
 #else
       ret = ".";
 #endif // __amigaos4__
     else if (n >= 0)
     {
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || (defined(__MORPHOS__) && defined(__libnix__))
       const path dotdot("/");
 #else
       const path dotdot("..");

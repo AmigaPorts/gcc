@@ -51,6 +51,10 @@
 #include <stdint.h>
 #endif
 
+#ifndef _STDINT_H_
+#include <stdint.h>
+#endif
+
 #if __CHAR_BIT__ == 8
 typedef unsigned gcov_unsigned_t __attribute__ ((mode (SI)));
 typedef unsigned gcov_position_t __attribute__ ((mode (SI)));

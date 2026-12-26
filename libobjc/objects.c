@@ -36,6 +36,7 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #endif
 
 /* FIXME: The semantics of extraBytes are not really clear.  */
+#ifndef __MORPHOS__
 inline
 id
 class_createInstance (Class class, size_t extraBytes)
@@ -93,6 +94,7 @@ object_dispose (id object)
     }
   return nil;
 }
+#endif
 
 const char *
 object_getClassName (id object)

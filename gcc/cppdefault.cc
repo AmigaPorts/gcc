@@ -40,6 +40,10 @@ const struct default_include cpp_include_defaults[]
 = INCLUDE_DEFAULTS;
 #else
 = {
+#ifdef OSINCLUDE_DIR
+    { OSINCLUDE_DIR, NATIVE_SYSTEM_HEADER_COMPONENT, 0, 0, 1, 2 },
+    { OSINCLUDE_DIR, NATIVE_SYSTEM_HEADER_COMPONENT, 0, 0, 1, 0 },
+#endif
 #ifdef GPLUSPLUS_INCLUDE_DIR
     /* Pick up GNU C++ generic include files.  */
     { GPLUSPLUS_INCLUDE_DIR, "G++", 1, 1,

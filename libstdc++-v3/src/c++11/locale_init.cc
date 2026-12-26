@@ -447,7 +447,11 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #if _GLIBCXX_USE_COW_FACETS
   // Facets that are instantiated for both the COW and SSO std::string ABIs.
   // The COW ABI version must come first, followed by its SSO twin.
+  #ifdef __MORPHOS__
+  const locale::id* locale::_S_twinned_facets[] = {
+  #else
   const locale::id* const locale::_S_twinned_facets[] = {
+  #endif
     &::_ZNSt8numpunctIcE2idE,
     &numpunct<char>::id,
     &::_ZNSt7collateIcE2idE,

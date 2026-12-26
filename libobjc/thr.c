@@ -35,7 +35,16 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include "objc/runtime.h"
 #include "objc-private/module-abi-8.h"
 #include "objc-private/runtime.h"
+
+#ifdef __MORPHOS__
+// MorphOS specific includes
+#define __IXEMUL_EXEC_MIXING_ALLOWED /* FIXME: this code is really broken for ixemul */
+#include <proto/dos.h>
+#include <proto/exec.h>
+#include <dos/dostags.h>
+#else
 #include <gthr.h>
+#endif
 
 #include <stdlib.h>
 
@@ -75,7 +84,11 @@ objc_thread_callback objc_set_thread_callback (objc_thread_callback func)
 int
 __objc_init_thread_system(void)
 {
+#ifdef __MORPHOS__
+  return 0;
+#else
   return __gthread_objc_init_thread_system ();
+#endif
 }
 
 /* First function called in a thread, starts everything else.
@@ -165,6 +178,28 @@ objc_thread_detach (SEL selector, id object, id argument)
   /* Lock access.  */
   objc_mutex_lock (__objc_runtime_mutex);
 
+#ifdef __MORPHOS__
+	ULONG pid = 0;
+
+	struct Task *t = (struct Task *)CreateNewProcTags(
+		NP_PPC_Arg1, (IPTR)istate,
+		NP_Entry, (IPTR)__objc_thread_detach_function,
+		NP_CodeType, CODETYPE_PPC,
+		NP_Name, (IPTR)"ObjC Runtime",
+		TAG_DONE);
+
+	if (NULL != t)
+	{
+		NewGetTaskAttrsA(t, &pid, sizeof (pid), TASKINFOTYPE_PID, NULL);
+		thread_id = (objc_thread_t)pid;
+	}
+	else
+	{
+      objc_mutex_unlock (__objc_runtime_mutex);
+      objc_free (istate);
+      return NULL;
+	}
+#else
   /* Call the backend to spawn the thread.  */
   if ((thread_id = __gthread_objc_thread_detach ((void *)__objc_thread_detach_function,
 						 istate)) == NULL)
@@ -174,6 +209,7 @@ objc_thread_detach (SEL selector, id object, id argument)
       objc_free (istate);
       return NULL;
     }
+#endif
 
   /* Increment our thread counter.  */
   __objc_runtime_threads_alive++;
@@ -186,14 +222,42 @@ objc_thread_detach (SEL selector, id object, id argument)
 int
 objc_thread_set_priority (int priority)
 {
-  return __gthread_objc_thread_set_priority (priority);
+  int sys_priority = 0;
+
+  switch (priority)
+    {
+    case OBJC_THREAD_INTERACTIVE_PRIORITY:
+      sys_priority = 0;
+      break;
+    default:
+    case OBJC_THREAD_BACKGROUND_PRIORITY:
+      sys_priority = -1;
+      break;
+    case OBJC_THREAD_LOW_PRIORITY:
+      sys_priority = -127;
+      break;
+    }
+
+	SetTaskPri(FindTask(0), sys_priority);
+
+	return 0;
 }
 
 /* Return the current thread's priority.  */
 int
 objc_thread_get_priority (void)
 {
-  return __gthread_objc_thread_get_priority ();
+	LONG priority = 0;
+
+	NewGetTaskAttrsA(FindTask(0), &priority, sizeof (priority), TASKINFOTYPE_PRI, NULL);
+
+	if (priority < -10)
+		return OBJC_THREAD_LOW_PRIORITY;
+
+	if (priority < 0)
+		return OBJC_THREAD_BACKGROUND_PRIORITY;
+
+	return OBJC_THREAD_INTERACTIVE_PRIORITY;
 }
 
 /* Yield our process time to another thread.  Any BUSY waiting that is
@@ -202,7 +266,7 @@ objc_thread_get_priority (void)
 void
 objc_thread_yield (void)
 {
-  __gthread_objc_thread_yield ();
+//  __gthread_objc_thread_yield ();
 }
 
 /* Terminate the current thread.  Doesn't return.  Actually, if it
@@ -216,7 +280,9 @@ objc_thread_exit (void)
   objc_mutex_unlock (__objc_runtime_mutex);
 
   /* Call the backend to terminate the thread.  */
-  return __gthread_objc_thread_exit ();
+//  return __gthread_objc_thread_exit ();
+  Wait(0);
+  __builtin_trap();
 }
 
 /* Returns an integer value which uniquely describes a thread.  Must
@@ -224,7 +290,10 @@ objc_thread_exit (void)
 objc_thread_t
 objc_thread_id (void)
 {
-  return __gthread_objc_thread_id ();
+	ULONG pid = 0;
+	NewGetTaskAttrsA(FindTask(0), &pid, sizeof (pid), TASKINFOTYPE_PID, NULL);
+	return (objc_thread_t)(size_t) pid;
+//  return __gthread_objc_thread_id ();
 }
 
 /* Sets the thread's local storage pointer.  Returns 0 if successful
@@ -232,7 +301,9 @@ objc_thread_id (void)
 int
 objc_thread_set_data (void *value)
 {
-  return __gthread_objc_thread_set_data (value);
+	NewSetTaskAttrsA(FindTask(0), (APTR)value, sizeof (ULONG), TASKINFOTYPE_USERDATA, 0);
+	return 0;
+//  return __gthread_objc_thread_set_data (value);
 }
 
 /* Returns the thread's local storage pointer.  Returns NULL on
@@ -240,7 +311,10 @@ objc_thread_set_data (void *value)
 void *
 objc_thread_get_data (void)
 {
-  return __gthread_objc_thread_get_data ();
+	ULONG rc = 0;
+	NewGetTaskAttrsA(FindTask(0), &rc, sizeof (ULONG), TASKINFOTYPE_USERDATA, 0);
+	return (void *)rc;
+//  return __gthread_objc_thread_get_data ();
 }
 
 /* Public mutex functions */
@@ -256,6 +330,19 @@ objc_mutex_allocate (void)
   if (! (mutex = (objc_mutex_t)objc_malloc (sizeof (struct objc_mutex))))
     return NULL;
 
+#ifdef __MORPHOS__
+	mutex->backend = AllocMem(sizeof (struct SignalSemaphore), MEMF_ANY | MEMF_CLEAR);
+
+	if (NULL != mutex->backend)
+	{
+		InitSemaphore((struct SignalSemaphore *)mutex->backend);
+	}
+	else
+	{
+      objc_free (mutex);
+      return NULL;
+	}
+#else
   /* Call backend to create the mutex.  */
   if (__gthread_objc_mutex_allocate (mutex))
     {
@@ -263,6 +350,7 @@ objc_mutex_allocate (void)
       objc_free (mutex);
       return NULL;
     }
+#endif
 
   /* Initialize mutex.  */
   mutex->owner = NULL;
@@ -287,9 +375,13 @@ objc_mutex_deallocate (objc_mutex_t mutex)
   /* Acquire lock on mutex.  */
   depth = objc_mutex_lock (mutex);
 
+#ifdef __MORPHOS__
+	FreeMem(mutex->backend, sizeof (struct SignalSemaphore));
+#else
   /* Call backend to destroy mutex.  */
   if (__gthread_objc_mutex_deallocate (mutex))
     return -1;
+#endif
 
   /* Free the mutex structure.  */
   objc_free (mutex);
@@ -313,12 +405,21 @@ objc_mutex_lock (objc_mutex_t mutex)
     return -1;
 
   /* If we already own the lock then increment depth.  */
+#ifdef __MORPHOS__
+  thread_id = objc_thread_id ();
+#else
   thread_id = __gthread_objc_thread_id ();
+#endif
   if (mutex->owner == thread_id)
     return ++mutex->depth;
 
   /* Call the backend to lock the mutex.  */
+#ifdef __MORPHOS__
+	ObtainSemaphore(mutex->backend);
+	status = 0;
+#else
   status = __gthread_objc_mutex_lock (mutex);
+#endif
 
   /* Failed?  */
   if (status)
@@ -343,12 +444,21 @@ objc_mutex_trylock (objc_mutex_t mutex)
     return -1;
 
   /* If we already own the lock then increment depth.  */
+#ifdef __MORPHOS__
+  thread_id = objc_thread_id ();
+#else
   thread_id = __gthread_objc_thread_id ();
+#endif
   if (mutex->owner == thread_id)
     return ++mutex->depth;
     
   /* Call the backend to try to lock the mutex.  */
+#ifdef __MORPHOS__
+  if (AttemptSemaphore((struct SignalSemaphore *)mutex->backend))
+	status = 0;
+#else
   status = __gthread_objc_mutex_trylock (mutex);
+#endif
 
   /* Failed?  */
   if (status)
@@ -375,7 +485,11 @@ objc_mutex_unlock (objc_mutex_t mutex)
     return -1;
 
   /* If another thread owns the lock then abort.  */
+#ifdef __MORPHOS__
+  thread_id = objc_thread_id ();
+#else
   thread_id = __gthread_objc_thread_id ();
+#endif
   if (mutex->owner != thread_id)
     return -1;
 
@@ -388,7 +502,12 @@ objc_mutex_unlock (objc_mutex_t mutex)
   mutex->owner = NULL;
 
   /* Have the backend unlock the mutex.  */
+#ifdef __MORPHOS__
+  status = 0;
+  ReleaseSemaphore(mutex->backend);
+#else
   status = __gthread_objc_mutex_unlock (mutex);
+#endif
 
   /* Failed?  */
   if (status)
@@ -404,6 +523,9 @@ objc_mutex_unlock (objc_mutex_t mutex)
 objc_condition_t 
 objc_condition_allocate (void)
 {
+#ifdef __MORPHOS__
+  return 0;
+#else
   objc_condition_t condition;
     
   /* Allocate the condition mutex structure.  */
@@ -421,6 +543,7 @@ objc_condition_allocate (void)
 
   /* Success!  */
   return condition;
+#endif
 }
 
 /* Deallocate a condition. Note that this includes an implicit
@@ -431,6 +554,10 @@ objc_condition_allocate (void)
 int
 objc_condition_deallocate (objc_condition_t condition)
 {
+#ifdef __MORPHOS__
+  condition = condition;
+  return 0;
+#else
   /* Broadcast the condition.  */
   if (objc_condition_broadcast (condition))
     return -1;
@@ -443,6 +570,7 @@ objc_condition_deallocate (objc_condition_t condition)
   objc_free (condition);
 
   return 0;
+#endif
 }
 
 /* Wait on the condition unlocking the mutex until
@@ -455,6 +583,11 @@ objc_condition_deallocate (objc_condition_t condition)
 int
 objc_condition_wait (objc_condition_t condition, objc_mutex_t mutex)
 {
+#ifdef __MORPHOS__
+  condition = condition;
+  mutex = mutex;
+  return -1;
+#else
   objc_thread_t thread_id;
 
   /* Valid arguments?  */
@@ -482,6 +615,7 @@ objc_condition_wait (objc_condition_t condition, objc_mutex_t mutex)
   mutex->depth = 1;
 
   return 0;
+#endif
 }
 
 /* Wake up all threads waiting on this condition. It is recommended
@@ -491,11 +625,16 @@ objc_condition_wait (objc_condition_t condition, objc_mutex_t mutex)
 int
 objc_condition_broadcast (objc_condition_t condition)
 {
+#ifdef __MORPHOS__
+  condition = condition;
+  return -1;
+#else
   /* Valid condition mutex?  */
   if (! condition)
     return -1;
 
   return __gthread_objc_condition_broadcast (condition);
+#endif
 }
 
 /* Wake up one thread waiting on this condition. It is recommended
@@ -505,11 +644,16 @@ objc_condition_broadcast (objc_condition_t condition)
 int
 objc_condition_signal (objc_condition_t condition)
 {
+#ifdef __MORPHOS__
+  condition = condition;
+  return -1;
+#else
   /* Valid condition mutex?  */
   if (! condition)
     return -1;
 
   return __gthread_objc_condition_signal (condition);
+#endif
 }
 
 /* Make the objc thread system aware that a thread which is managed
@@ -540,4 +684,3 @@ objc_thread_remove (void)
   __objc_runtime_threads_alive--;
   objc_mutex_unlock (__objc_runtime_mutex);  
 }
-
