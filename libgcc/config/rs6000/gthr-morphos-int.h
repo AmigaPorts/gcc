@@ -194,13 +194,15 @@ cond_block (__gthread_cond_t *_gthr_cond, __gthread_mutex_t *_gthr_mutex,
 
 	Wait(waiter->sigmask);
 
+	/* A timeout can wake us without a notifier removing our node.
+	   Dequeue before blocking on the caller's mutex.  */
+	ObtainSemaphore(&__cond->u1.__sem);
+	if (waiter->node.mln_Succ != NULL)
+		noderemove(&waiter->node);
+	ReleaseSemaphore(&__cond->u1.__sem);
+
 	__gthr_morphos_mutex_lock(_gthr_mutex);
 	__mutex->incond--;
-
-	/* remove the node from the list */
-	ObtainSemaphore(&__cond->u1.__sem);
-	noderemove(&waiter->node);
-	ReleaseSemaphore(&__cond->u1.__sem);
 }
 
 #endif /* GCC_GTHR_MORPHOS_INT_H */

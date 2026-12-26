@@ -48,7 +48,7 @@ struct taskmsg {
 #ifdef __ixemul
 	struct user *parent;
 	int sigmask;
-	struct Message syncmsg;
+	struct Message *syncmsg;
 #endif
 	void *(*func)(void *);
 	void *args;
@@ -104,7 +104,7 @@ static void entryfunc(struct taskmsg *msg)
 #endif
 	mu = (struct user *) ix_get_long(IXID_USER, 0);
 	ix_user_clone_parent(msg->parent, mu);
-	ReplyMsg(&msg->syncmsg);
+	ReplyMsg(msg->syncmsg);
 	sigsetmask(msg->sigmask);
 #endif
 
@@ -217,7 +217,7 @@ int __gthr_morphos_create (__gthread_t *threadid, void *(*func) (void*),
 	struct Process *proc;
 	SIG_DEF
 #ifdef __ixemul
-	struct Process *self;
+	struct Message syncmsg = { 0 };
 #endif
 
 #if USE_THREAD_SAFETYNET
@@ -248,10 +248,6 @@ int __gthr_morphos_create (__gthread_t *threadid, void *(*func) (void*),
 #ifdef __ixemul
 	msg->parent = (struct user *) ix_get_long(IXID_USER, 0);
 	msg->sigmask = __omask;
-	self = (struct Process *) FindTask(NULL);
-	msg->syncmsg.mn_Node.ln_Type = NT_MESSAGE;
-	msg->syncmsg.mn_ReplyPort = &self->pr_MsgPort;
-	msg->syncmsg.mn_Length = sizeof(msg->syncmsg);
 #endif
 
 	DOSBase = OpenLibrary("dos.library", 50);
@@ -267,14 +263,24 @@ int __gthr_morphos_create (__gthread_t *threadid, void *(*func) (void*),
 	NewGetTaskAttrs(NULL, &parent68ksize, sizeof(parent68ksize), TASKINFOTYPE_STACKSIZE_M68K, TAG_DONE);
 
 #ifdef __ixemul
+	/* The child can exit before the creator consumes the reply.
+	   Keep the message in the creator and use a private reply port.  */
+	syncmsg.mn_ReplyPort = CreateMsgPort();
+	if (syncmsg.mn_ReplyPort == NULL) {
+		CloseLibrary(DOSBase);
+		FreeEntry(ml);
+		SIG_UNLOCK();
+		return EAGAIN;
+	}
+	syncmsg.mn_Node.ln_Type = NT_MESSAGE;
+	syncmsg.mn_Length = sizeof(syncmsg);
+	msg->syncmsg = &syncmsg;
+
 	/* if some fd's are sockets, release them so the child can obtain them */
 	ix_user_release_sockets(msg->parent);
 #endif
 
-#if USE_THREAD_SAFETYNET
 	Forbid();
-#endif
-
 	proc = CreateNewProcTags(NP_CodeType,     CODETYPE_PPC,
 				 NP_Name,         (IPTR) "gthread",
 				 NP_Entry,        (IPTR) entryfunc,
@@ -284,28 +290,32 @@ int __gthr_morphos_create (__gthread_t *threadid, void *(*func) (void*),
 				 NP_StackSize,    parent68ksize,
 				 TAG_DONE);
 
-	CloseLibrary(DOSBase);
-
-	if(proc == NULL) {
-#if USE_THREAD_SAFETYNET
+	if (proc == NULL) {
 		Permit();
+		CloseLibrary(DOSBase);
+#ifdef __ixemul
+		DeleteMsgPort(syncmsg.mn_ReplyPort);
 #endif
 		FreeEntry(ml);
 		SIG_UNLOCK();
 		return EAGAIN;
 	}
 
+	/* Permit may let the child run to completion and free both its
+	   Task and its startup message.  */
+	NewGetTaskAttrs(&proc->pr_Task, threadid, sizeof(*threadid),
+			TASKINFOTYPE_PID, TAG_DONE);
 #if USE_THREAD_SAFETYNET
 	msg->task = &proc->pr_Task;
 	addtail(&threadlist, &msg->node);
-	Permit();
 #endif
-
-	NewGetTaskAttrs(&proc->pr_Task, threadid, sizeof(*threadid), TASKINFOTYPE_PID, TAG_DONE);
+	Permit();
+	CloseLibrary(DOSBase);
 
 #ifdef __ixemul
-	WaitPort(&self->pr_MsgPort);
-	(void) GetMsg(&self->pr_MsgPort);
+	WaitPort(syncmsg.mn_ReplyPort);
+	(void) GetMsg(syncmsg.mn_ReplyPort);
+	DeleteMsgPort(syncmsg.mn_ReplyPort);
 #endif
 
 	SIG_UNLOCK();

@@ -107,72 +107,62 @@ libat_unlock_1(void *ptr)
   }
 }
 
-void
-libat_lock_n(void *ptr, size_t n)
+/* Visit the covered cache lines in increasing lock index order, even
+   when a range wraps around the hash table.  Count the initial offset
+   for unaligned objects and cap the length before rounding it up.  */
+static inline void
+lock_range (void *ptr, size_t n, bool acquire)
 {
-  uintptr_t h = addr_hash(ptr);
-  size_t i = 0;
-  uintptr_t _h;
-  #ifdef __ixemul__
-  int omask = sigsetmask(~0);
-  #endif
+  size_t h = addr_hash (ptr);
+  size_t offset = (uintptr_t) ptr % WATCH_SIZE;
+  size_t nlocks, wrap, i;
 
-  /* Don't lock more than all the locks we have.  */
-  if (n > PAGE_SIZE)
-    n = PAGE_SIZE;
+  if (n == 0)
+    return;
+  if (n >= PAGE_SIZE - offset)
+    nlocks = NLOCKS;
+  else
+    nlocks = (n + offset + WATCH_SIZE - 1) / WATCH_SIZE;
+  wrap = h + nlocks > NLOCKS ? h + nlocks - NLOCKS : 0;
 
-  /* First initialize uninitialized semaphores */
-  Forbid();
-  _h = h;
-  do
+#ifdef __ixemul__
+  int omask = sigsetmask (~0);
+#endif
+  if (acquire)
     {
-      if (!SemaphoreIsValid(&locks[_h].sema))
-	InitSemaphore(&locks[_h].sema);
-      if (++_h == NLOCKS)
-	_h = 0;
-      i += WATCH_SIZE;
+      Forbid ();
+      for (i = 0; i < nlocks; ++i)
+	{
+	  struct SignalSemaphore *sem = &locks[(h + i) % NLOCKS].sema;
+	  if (!SemaphoreIsValid (sem))
+	    InitSemaphore (sem);
+	}
+      Permit ();
     }
-  while (i < n);
-  Permit();
 
-  i = 0;
-  do
+  /* Take the wrapped prefix [0, wrap) before the part starting at h.  */
+  for (i = 0; i < nlocks; ++i)
     {
-      ObtainSemaphore(&locks[h].sema);
-      if (++h == NLOCKS)
-	h = 0;
-      i += WATCH_SIZE;
+      size_t index = i < wrap ? i : h + i - wrap;
+      struct SignalSemaphore *sem = &locks[index].sema;
+      if (acquire)
+	ObtainSemaphore (sem);
+      else if (SemaphoreIsValid (sem))
+	ReleaseSemaphore (sem);
     }
-  while (i < n);
-
-  #ifdef __ixemul__
-  sigsetmask(omask);
-  #endif
+#ifdef __ixemul__
+  sigsetmask (omask);
+#endif
 }
 
 void
-libat_unlock_n(void *ptr, size_t n)
+libat_lock_n (void *ptr, size_t n)
 {
-  uintptr_t h = addr_hash(ptr);
-  size_t i = 0;
-  #ifdef __ixemul__
-  int omask = sigsetmask(~0);
-  #endif
+  lock_range (ptr, n, true);
+}
 
-  if (n > PAGE_SIZE)
-    n = PAGE_SIZE;
-
-  do
-    {
-      if (SemaphoreIsValid(&locks[h].sema))
-	ReleaseSemaphore(&locks[h].sema);
-      if (++h == NLOCKS)
-	h = 0;
-      i += WATCH_SIZE;
-    }
-  while (i < n);
-
-  #ifdef __ixemul__
-  sigsetmask(omask);
-  #endif
+void
+libat_unlock_n (void *ptr, size_t n)
+{
+  lock_range (ptr, n, false);
 }

@@ -336,7 +336,7 @@ __gthread_recursive_mutex_destroy (__gthread_mutex_t *__mutex)
  */
 
 static inline void
-__gtrhread_cond_init_function (__gthread_cond_t *__cond)
+__gthread_cond_init_function (__gthread_cond_t *__cond)
 {
   if (__gthread_active_p ())
     __gthr_morphos_cond_init_function (__cond);

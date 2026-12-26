@@ -104,12 +104,13 @@ static int __gthr_morphos_cond_broadcast_generic (__gthread_cond_t *_gthr_cond, 
 		__gthr_morphos_cond_init_function(_gthr_cond);
 	Permit();
 
-	/* signal the waiting threads */
-	ObtainSemaphoreShared(&__cond->u1.__sem);
-
-	for(waiter = (struct CondWaiter *) __cond->u2.__waiters.mlh_Head;
-	    waiter->node.mln_Succ;
-	    waiter = (struct CondWaiter *) waiter->node.mln_Succ) {
+	/* Claim each waiter before signalling it.  Another notify_one can
+	   arrive before the first waiter has resumed.  */
+	ObtainSemaphore(&__cond->u1.__sem);
+	while (!IsListEmpty((struct List *) &__cond->u2.__waiters)) {
+		waiter = (struct CondWaiter *) __cond->u2.__waiters.mlh_Head;
+		noderemove(&waiter->node);
+		waiter->node.mln_Succ = NULL;
 		Signal(waiter->task, waiter->sigmask);
 		if(onlyfirst)
 			break;
