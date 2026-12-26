@@ -803,6 +803,18 @@ m68k_option_override (void)
 	 clear how intentional that is.  */
       flag_no_function_cse = 1;
     }
+#if defined(TARGET_AMIGAOS)
+  else if (flag_pic >= 3)
+    {
+      /* -fbaserel and -resident for the 68000 (-mpcrel excludes them).
+	 Only data is addressed from a4: code is relocated by the loader,
+	 and the address of a function is an absolute one already when it
+	 is loaded into a register, so call and jump to it directly.  */
+      m68k_symbolic_call_var = M68K_SYMBOLIC_CALL_JSR;
+
+      m68k_symbolic_jump = "jra %a0";
+    }
+#endif
 
   switch (m68k_symbolic_call_var)
     {
@@ -2416,6 +2428,14 @@ m68k_ok_for_sibcall_p (tree decl, tree exp)
        undefined if it is calling an interrupt function.  */
     return true;
 
+  /* An interrupt handler restores every register it used before the
+     jump, the call-clobbered ones too, so a target that
+     m68k_legitimize_sibcall_address loads into a0 or a1 (a direct call
+     that m68k_symbolic_jump cannot branch to: -m68000 -mpcrel) would
+     be overwritten by the restore.  */
+  if (kind == m68k_fk_interrupt_handler && m68k_symbolic_jump == NULL)
+    return false;
+
   /* Otherwise we can only sibcall if the function kind is known to be
      the same.  */
   if (decl && m68k_get_function_kind (decl) == kind)
@@ -2506,7 +2526,20 @@ rtx
 m68k_legitimize_sibcall_address (rtx x)
 {
   gcc_assert (MEM_P (x));
-  if (sibcall_operand (XEXP (x, 0), VOIDmode))
+  rtx addr = XEXP (x, 0);
+  bool direct = sibcall_operand (addr, VOIDmode);
+#if defined(TARGET_AMIGAOS)
+  /* With -fbaserel, bbb-baserel.cc makes the address of a variable, such as
+     an array of machine code, relative to a4.  A jump can't take that.  */
+  if (flag_pic >= 3 && symbolic_operand (addr, VOIDmode))
+    {
+      poly_int64 offset;
+      rtx base = strip_offset (addr, &offset);
+      if (SYMBOL_REF_P (base) && !SYMBOL_REF_FUNCTION_P (base))
+	direct = false;
+    }
+#endif
+  if (direct)
     return x;
 
   /* m68k_is_ok_for_sibcall picked a scratch address register that carries
@@ -6735,7 +6768,7 @@ output_sibcall (rtx x)
    middle end makes the thunk, as any other function, if "this" is in a
    register, or if the function is a saveallregs one: the thunk has to be one
    too.  It does so on AmigaOS also if the thunk can't branch to the
-   function, as with -fbaserel on the 68000: there are no GOT entries.  */
+   function, as with -mpcrel on the 68000: there are no GOT entries.  */
 
 static bool
 m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT, HOST_WIDE_INT,
