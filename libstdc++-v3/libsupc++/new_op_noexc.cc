@@ -41,16 +41,23 @@
 
 #ifdef NEW_OP_ALIGNED
 # include <bit>
-# if _GLIBCXX_HAVE_ALIGNED_ALLOC || _GLIBCXX_HAVE__ALIGNED_MALLOC \
-  || _GLIBCXX_HAVE_POSIX_MEMALIGN || _GLIBCXX_HAVE_MEMALIGN
+# if _GLIBCXX_HAVE__ALIGNED_MALLOC || _GLIBCXX_HAVE_POSIX_MEMALIGN \
+  || _GLIBCXX_HAVE_MEMALIGN
 #  error "keep in step with the aligned_alloc in new_opa.cc"
 # endif
 
-// Same layout as new_opa.cc without an aligned allocator in the C library:
-// operator delete (void *, align_val_t) frees ((void **) p)[-1].
+// The same allocation as in new_opa.cc, which operator delete (void *,
+// align_val_t) in del_opa.cc frees: from the C library's aligned_alloc, or
+// from malloc, whose block is then ((void **) p)[-1].
 static inline void *
 allocate (std::size_t sz, std::size_t al)
 {
+# if _GLIBCXX_HAVE_ALIGNED_ALLOC
+  /* C11: the value of size shall be an integral multiple of alignment.  */
+  if (__builtin_add_overflow (sz, al - 1, &sz))
+    return nullptr;
+  return aligned_alloc (al, sz & -al);
+# else
   if (al < sizeof (void *))
     al = sizeof (void *);
   if (sz > (std::size_t) -1 - al)
@@ -61,6 +68,7 @@ allocate (std::size_t sz, std::size_t al)
   void *const aligned_ptr = (void *) (((uintptr_t) malloc_ptr + al) & -al);
   ((void **) aligned_ptr)[-1] = malloc_ptr;
   return aligned_ptr;
+# endif
 }
 #else
 static inline void *
