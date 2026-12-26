@@ -1,0 +1,28 @@
+; WarpOS-specific driver and target options.
+
+mclib=
+Target RejectNegative Joined Var(warpos_mclib_name)
+Select C library to use
+
+; Diagnose unsupported MorphOS options before invoking the assembler.
+mbaserel32
+Driver RejectNegative Undocumented
+
+mresident32
+Driver RejectNegative Undocumented
+
+noixemul
+Target RejectNegative Alias(mclib=, libnix)
+
+faltivec
+Driver
+
+fvec
+Driver
+
+Waltivec-long-deprecated
+Driver Alias(mwarn-altivec-long)
+
+woslibs
+Driver
+Link the WarpOS multimedia libraries.

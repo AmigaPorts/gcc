@@ -1,0 +1,969 @@
+/**
+ * This is the native implementation of gcc threads abstraction. The advantage
+ * over the pthreads one is that no pthreads.library is needed.
+ *
+ * (c) 2018 by Sebastian Bauer
+ */
+
+#include "gthr-warpos.h"
+
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/time.h>
+
+#include <hardware/atomic.h>
+#pragma pack(push,2)
+#include <dos/dos.h>
+#include <powerpc/powerpc_protos.h>
+#include <powerpc/powerpc.h>
+#pragma pack(pop)
+
+#define UNUSED __attribute__((unused))
+
+/******************************************************************************/
+
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
+/******************************************************************************/
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+/******************************************************************************/
+
+typedef struct
+{
+  union
+  {
+    __gthread_once_t gonce;
+    struct
+    {
+      volatile int done;
+      volatile int started;
+    } i;
+  } u;
+} __internal_gthread_once_t;
+
+typedef struct
+{
+  union
+  {
+    __gthread_mutex_t gmutex;
+    struct
+    {
+      struct SignalSemaphorePPC sem;
+      uint8_t recursive;
+      uint8_t acquired;
+    } i;
+  } u;
+} __internal_gthread_mutex_t;
+
+typedef struct
+{
+  union
+  {
+    __gthread_cond_t gcond;
+    struct
+    {
+      struct threadentry *first_in_cond_wait_list;
+    } i;
+  } u;
+} __internal_gthread_cond_t;
+
+/******************************************************************************/
+
+#include "gthr-amigaos-asserts.h"
+
+/******************************************************************************/
+
+/* We keep the entries of each key organized as a single linked list */
+struct threadentry
+{
+  struct threadentry *next;
+
+  struct TaskPPC *process;
+  int id;
+
+  /* The task that is going to join us */
+  struct TaskPPC *joiner_task;
+
+  /* The call to entry() has already been returned */
+  int finished;
+
+  /* Valid if finished is set */
+  void *result;
+
+  /* Thread is detached (and cannot be joined) */
+  int detached;
+
+  void *(*entry) (void*);
+  void *args;
+
+  /* The next thread in the condition wait list. A thread can only be in one
+   * cond wait list so we can embed the linking in this structure.
+   */
+  struct threadentry *next_in_cond_wait_list;
+};
+
+typedef struct threadentry threadentry_t;
+
+typedef struct
+{
+  struct SignalSemaphorePPC sem;
+
+  /* Singlely-linked list of threads */
+  threadentry_t *threads;
+
+  int next_thread_id;
+} threadstore_t;
+
+/******************************************************************************/
+
+int
+__gthread_active_p (void)
+{
+  /* Thread-system is always active as we have to be explicitly linked to the
+   * final binary.
+   */
+  return 1;
+}
+
+/******************************************************************************/
+
+
+int __gthread_once (__gthread_once_t *__once, void (*__func) (void))
+{
+	__internal_gthread_once_t *once = (__internal_gthread_once_t *)__once;
+
+	if(__once == NULL || __func == NULL) {
+		return EINVAL;
+	}
+	if(!once->u.i.done) {
+		if(ATOMIC_STORE((LONG *) &once->u.i.started, 1) == 0) {
+			(*__func) ();
+			once->u.i.done = TRUE;
+		} else {
+			/* Ugly but better than failing... */
+			while(!once->u.i.done)
+			{
+				struct TaskPPC* thisTask = FindTaskPPC(NULL);
+				SetTaskPriPPC(thisTask, thisTask->tp_Task.tc_Node.ln_Pri); //reschedule
+			}
+		}
+	}
+	return 0;
+}
+
+
+/******************************************************************************/
+
+/* We keep the entries of each key organized as a single linked list */
+struct keyentry
+{
+  struct keyentry *next;
+  struct TaskPPC *task;
+  const void *data;
+};
+
+typedef struct keyentry keyentry_t;
+
+struct key
+{
+  keyentry_t *first;
+  void (*destroy) (void *);
+};
+
+typedef struct
+{
+  struct SignalSemaphorePPC sem;
+
+  /* Each key is a single slot */
+  struct key *keys;
+
+  /* How many new keys */
+  int num_key_entries;
+
+  /* How many keys are allocated in total */
+  int num_key_entries_allocated;
+
+  /* Pool from which all key entries are allocated */
+  APTR keyentry_pool;
+
+  int num_threads;
+} keystore_t;
+
+static keystore_t *keystore;
+static __gthread_once_t keystore_once = __GTHREAD_ONCE_INIT;
+
+/**
+ * Initialize our keystore.
+ */
+static void init_keystore(void)
+{
+  if (!(keystore = (keystore_t *)AllocVecPPC (sizeof(*keystore), MEMF_CLEAR, 0L)))
+    return;
+  InitSemaphorePPC(&keystore->sem);
+
+  if (!(keystore->keyentry_pool = CreatePoolPPC(MEMF_PUBLIC, 0x100000, 0x50000)))
+    goto bailout;
+  return;
+bailout:
+  if (keystore)
+    FreeVecPPC (keystore);
+  keystore = NULL;
+}
+
+int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
+{
+  /* Initialize our private keystore, but only once */
+  __gthread_once (&keystore_once, init_keystore);
+
+  if (!keystore)
+    return ENOMEM;
+
+  ObtainSemaphorePPC (&keystore->sem);
+  if (keystore->num_key_entries >= keystore->num_key_entries_allocated)
+    {
+      struct key *new_keys;
+      int new_num_key_entries_allocated = keystore->num_key_entries_allocated * 2 + 4;
+
+      if (!(new_keys = (struct key *)AllocVecPPC (sizeof(*new_keys) * new_num_key_entries_allocated, 0, 0L)))
+	{
+	  ReleaseSemaphorePPC (&keystore->sem);
+	  return ENOMEM;
+	}
+      if (keystore->keys)
+	{
+	  memcpy (new_keys, keystore->keys, keystore->num_key_entries * sizeof(*new_keys));
+	  FreeVecPPC (keystore->keys);
+	}
+      keystore->keys = new_keys;
+      keystore->num_key_entries_allocated = new_num_key_entries_allocated;
+    }
+  keystore->keys[keystore->num_key_entries].first = NULL;
+  keystore->keys[keystore->num_key_entries].destroy = destroy;
+
+  __key->id = keystore->num_key_entries++;
+
+  ReleaseSemaphorePPC (&keystore->sem);
+  return 0;
+}
+
+int
+__gthread_key_delete (__gthread_key_t __key)
+{
+  ObtainSemaphorePPC (&keystore->sem);
+
+  /* TODO: Free the occupied storage for each entry */
+  keystore->keys[__key.id].first = NULL;
+
+  ReleaseSemaphorePPC (&keystore->sem);
+  return 0;
+}
+
+/**
+ * Find the key entry that corresponds to id and task.
+ *
+ * @return the key entry or NULL.
+ */
+static keyentry_t *find_keyentry (int id, struct TaskPPC *task)
+{
+  keyentry_t *entry;
+  entry = keystore->keys[id].first;
+  while (entry)
+    {
+      if (entry->task == task)
+	  break;
+      entry = entry->next;
+    }
+  return entry;
+}
+
+void *
+__gthread_getspecific (__gthread_key_t __key)
+{
+  struct TaskPPC *this_task;
+  keyentry_t *entry;
+
+  this_task = FindTaskPPC(NULL);
+
+  ObtainSemaphoreSharedPPC (&keystore->sem);
+  entry = find_keyentry(__key.id, this_task);
+  ReleaseSemaphorePPC (&keystore->sem);
+  return entry?((void*)entry->data):NULL;
+}
+
+int
+__gthread_setspecific (__gthread_key_t __key, const void *__v)
+{
+  struct TaskPPC *this_task;
+  keyentry_t *entry;
+
+  this_task = FindTaskPPC(NULL);
+
+  ObtainSemaphorePPC (&keystore->sem);
+  if (!(entry = find_keyentry(__key.id, this_task)))
+    {
+      /* Specific not found for this task, allocate a new entry */
+      if (!(entry = (keyentry_t *)AllocPooledPPC(keystore->keyentry_pool, sizeof(keyentry_t))))
+	{
+	  ReleaseSemaphorePPC (&keystore->sem);
+	  return ENOMEM;
+	}
+      entry->task = this_task;
+      /* entry->data will be set in the following */
+      entry->next = keystore->keys[__key.id].first;
+      keystore->keys[__key.id].first = entry;
+    }
+  entry->data = __v;
+  ReleaseSemaphorePPC (&keystore->sem);
+  return 0;
+}
+
+/******************************************************************************/
+
+int
+__gthread_mutex_destroy (__gthread_mutex_t *__mutex UNUSED)
+{
+  return 0;
+}
+
+int
+__gthread_mutex_init (__gthread_mutex_t *__mutex)
+{
+  __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
+
+  InitSemaphorePPC (&mx->u.i.sem);
+  mx->u.i.recursive = 0;
+  mx->u.i.acquired = 0;
+  return 0;
+}
+
+int
+__gthread_mutex_lock (__gthread_mutex_t *__mutex)
+{
+  __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
+
+  ObtainSemaphorePPC (&mx->u.i.sem);
+  if (!mx->u.i.recursive && mx->u.i.acquired)
+    {
+      /* Deadlock */
+      ReleaseSemaphorePPC (&mx->u.i.sem);
+      return EBUSY;
+    }
+  mx->u.i.acquired++;
+  return 0;
+}
+
+int
+__gthread_mutex_trylock (__gthread_mutex_t *__mutex)
+{
+  __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
+
+  if (AttemptSemaphorePPC (&mx->u.i.sem))
+    {
+      if (!mx->u.i.recursive && mx->u.i.acquired)
+	{
+	  ReleaseSemaphorePPC (&mx->u.i.sem);
+	  return EBUSY;
+	}
+      mx->u.i.acquired++;
+      return 0;
+    }
+  return EBUSY;
+}
+
+int
+__gthread_mutex_unlock (__gthread_mutex_t *__mutex)
+{
+  __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
+
+  mx->u.i.acquired--;
+  ReleaseSemaphorePPC (&mx->u.i.sem);
+  return 0;
+}
+
+/******************************************************************************/
+
+int
+__gthread_recursive_mutex_init (__gthread_recursive_mutex_t *__mutex)
+{
+  int err;
+  if (!(err = __gthread_mutex_init ((__gthread_mutex_t*)__mutex)))
+    {
+      __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
+      mx->u.i.recursive = 1;
+    }
+  return err;
+}
+
+int
+__gthread_recursive_mutex_lock (__gthread_recursive_mutex_t *__mutex)
+{
+  return __gthread_mutex_lock ((__gthread_mutex_t*)__mutex);
+}
+
+int
+__gthread_recursive_mutex_trylock (__gthread_recursive_mutex_t *__mutex)
+{
+  return __gthread_mutex_trylock ((__gthread_mutex_t*)__mutex);
+}
+
+int
+__gthread_recursive_mutex_unlock (__gthread_recursive_mutex_t *__mutex)
+{
+  return __gthread_mutex_unlock ((__gthread_mutex_t*)__mutex);
+}
+
+int
+__gthread_recursive_mutex_destroy (__gthread_recursive_mutex_t *__mutex)
+{
+  return __gthread_mutex_destroy ((__gthread_mutex_t*)__mutex);
+}
+
+/******************************************************************************/
+
+/* Number of microseconds to sleep between retries in the timed locks.  */
+#define __GTHREAD_TIMEDLOCK_SLICE 1000
+
+/* libstdc++ hands these functions an ABSOLUTE deadline, not an interval:
+   <mutex> builds __gthread_time_t from __s.time_since_epoch() after
+   steady_clock::now() + rel, and in this build steady_clock::now() is
+   system_clock::now() (chrono.cc:93, _GLIBCXX_USE_CLOCK_MONOTONIC undefined),
+   which uses gettimeofday.  So convert the deadline to a wait in
+   microseconds here.  Done without 64-bit arithmetic to keep this file from
+   depending on other libgcc members.  */
+static ULONG
+__gthread_wait_usec (const __gthread_time_t *abs_time)
+{
+  struct timeval now;
+  long ds, du;
+
+  if (abs_time == NULL)
+    return 0;
+  if (gettimeofday (&now, NULL) != 0)
+    return 0;
+
+  ds = (long) abs_time->seconds - (long) now.tv_sec;
+  du = (abs_time->nanoseconds / 1000) - (long) now.tv_usec;
+
+  if (du < 0)
+    {
+      du += 1000000;
+      ds -= 1;
+    }
+
+  if (ds < 0)
+    return 0;                   /* already expired */
+  if (ds > 4000)
+    return (ULONG) 0xFFFFFFFF;  /* clamp: ULONG microseconds would overflow */
+
+  return (ULONG) ds * 1000000UL + (ULONG) du;
+}
+
+/* WarpOS has no timed semaphore obtain, so retry AttemptSemaphorePPC() and
+ * sleep between tries until the budget is used up.
+ *
+ * The time argument is an absolute deadline; __gthread_wait_usec() above
+ * turns it into the microseconds left to wait.
+ */
+int
+__gthread_mutex_timedlock (__gthread_mutex_t *__mutex,
+			   const __gthread_time_t *abs_timeout)
+{
+  __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
+
+  if (__mutex == NULL || abs_timeout == NULL)
+    return EINVAL;
+
+  for (;;)
+    {
+      ULONG remaining, slice;
+
+      if (AttemptSemaphorePPC (&mx->u.i.sem))
+	{
+	  if (!mx->u.i.recursive && mx->u.i.acquired)
+	    {
+	      /* Held already and not recursive: give it straight back.  */
+	      ReleaseSemaphorePPC (&mx->u.i.sem);
+	      return EBUSY;
+	    }
+	  mx->u.i.acquired++;
+	  return 0;
+	}
+
+      /* Ask the clock again every pass instead of decrementing a budget.
+       * WaitTime() can sleep longer than asked - it rounds up to a tick -
+       * and subtracting the *intended* slice would accumulate that error
+       * over the thousands of passes a multi-second wait takes.  Measured
+       * before this change: a 3 s deadline came back after 4 s.  Reading
+       * the deadline afresh bounds the overshoot at one slice however long
+       * WaitTime() really sleeps.
+       */
+      remaining = __gthread_wait_usec (abs_timeout);
+      if (remaining == 0)
+	return ETIMEDOUT;
+
+      slice = remaining < __GTHREAD_TIMEDLOCK_SLICE
+		? remaining : __GTHREAD_TIMEDLOCK_SLICE;
+      WaitTime (0L, slice);
+    }
+}
+
+int
+__gthread_recursive_mutex_timedlock (__gthread_recursive_mutex_t *__mutex,
+				     const __gthread_time_t *abs_time)
+{
+  return __gthread_mutex_timedlock ((__gthread_mutex_t *) __mutex, abs_time);
+}
+
+/******************************************************************************/
+
+static threadstore_t *threadstore;
+static __gthread_once_t threadstore_once = __GTHREAD_ONCE_INIT;
+
+/**
+ * Allocate data structure for a new thread and prepare it with
+ * a new id.
+ */
+static threadentry_t *__gthread_new_threadentry (void)
+{
+  threadentry_t *thr;
+  int thr_id;
+
+  if (!(thr = (threadentry_t *)AllocVecPPC (sizeof (*thr), MEMF_CLEAR, 0L)))
+    return NULL;
+
+  ObtainSemaphorePPC (&threadstore->sem);
+  thr_id = threadstore->next_thread_id++;
+  ReleaseSemaphorePPC (&threadstore->sem);
+
+  thr->id = thr_id;
+
+  return thr;
+}
+
+/**
+ * Initialize our threadstore.
+ */
+static void init_threadstore (void)
+{
+  threadentry_t *thr;
+
+  if (!(threadstore = (threadstore_t *)AllocVecPPC (sizeof(*threadstore), MEMF_CLEAR, 0L)))
+    return;
+  InitSemaphorePPC (&threadstore->sem);
+
+  /* Create thread structure for this thread (aka root thread) */
+  if (!(thr = __gthread_new_threadentry ()))
+    goto bailout;
+  thr->process = FindTaskPPC(NULL);
+
+  threadstore->threads = thr;
+  return;
+bailout:
+  if (threadstore)
+    FreeVecPPC (threadstore);
+  threadstore = NULL;
+}
+
+static int __gthread_entry(STRPTR args UNUSED, LONG length UNUSED, APTR execbase UNUSED)
+{
+  struct TaskPPC *task;
+  threadentry_t *thr;
+  int i;
+
+  /* Wait for the parent task to enqueue the process in the global list */
+  while (!(WaitPPC (SIGBREAKF_CTRL_F) & SIGBREAKF_CTRL_F));
+  task = FindTaskPPC (NULL);
+  thr = (threadentry_t *)((struct TaskPPC*)task)->tp_Task.tc_UserData;
+
+  thr->result = thr->entry(thr->args);
+
+  /* Invoke destructors of all non-NULL thread specifics.
+   *
+   * keystore is created only by __gthread_key_create() (through
+   * __gthread_once (&keystore_once, init_keystore)), so in a program that
+   * creates threads but never makes a thread-specific key it is still NULL
+   * here.  sem is its first member, so &keystore->sem was address 0 and
+   * ObtainSemaphorePPC() faulted: measured on WarpOS as a Data Storage
+   * exception with DAR 0000002C, in the thread task right after the body
+   * returned.  Nothing to destroy in that case, so skip the whole loop
+   * rather than allocate a keystore no one asked for.
+   */
+  if (keystore)
+    {
+      ObtainSemaphorePPC (&keystore->sem);
+      for (i = 0; i < keystore->num_key_entries; i++)
+	{
+	  void (*destroy)(void *);
+	  keyentry_t *key;
+
+	  if (!(destroy = keystore->keys[i].destroy))
+	    continue;
+
+	  if (!(key = find_keyentry (i, task)))
+	    continue;
+
+	  if (key->data)
+	    destroy ((void *)key->data);
+	}
+      ReleaseSemaphorePPC (&keystore->sem);
+    }
+
+  thr->finished = 1;
+  return 0;
+}
+
+int
+__gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
+{
+  threadentry_t *threadentry;
+  struct TagItem tags[5];
+
+  /* Initialize our private threadstore, but only once */
+  __gthread_once (&threadstore_once, init_threadstore);
+
+  if (!threadstore)
+    return ENOMEM;
+
+  if (!(threadentry = __gthread_new_threadentry ()))
+    return ENOMEM;
+
+  threadentry->entry = func;
+  threadentry->args = args;
+
+  tags[0].ti_Tag = TASKATTR_CODE;                        tags[0].ti_Data = (ULONG)__gthread_entry;
+  tags[1].ti_Tag = TASKATTR_NAME;                        tags[1].ti_Data = (ULONG)"gcc thread";
+  tags[2].ti_Tag = TASKATTR_STACKSIZE;                   tags[2].ti_Data = 100000;
+  tags[3].ti_Tag = TASKATTR_INHERITR2;                   tags[3].ti_Data = TRUE;
+  tags[4].ti_Tag = TAG_DONE;                             tags[4].ti_Data = 0;
+
+  threadentry->process = CreateTaskPPC (tags);
+  if (!threadentry->process)
+    {
+      FreeVecPPC (threadentry);
+      return EAGAIN;
+    }
+
+  ObtainSemaphorePPC (&threadstore->sem);
+  threadentry->next = threadstore->threads;
+  threadstore->threads = threadentry;
+  threadentry->process->tp_Task.tc_UserData = threadentry;
+  ReleaseSemaphorePPC (&threadstore->sem);
+
+  /* Signal that we have enqueued the task */
+  SignalPPC (threadentry->process, SIGBREAKF_CTRL_F);
+
+  *thread = threadentry->id;
+  return 0;
+}
+
+static threadentry_t *find_threadentry_by_process (struct TaskPPC *process)
+{
+  threadentry_t *thr;
+  if (!threadstore)
+    return NULL;
+  thr = threadstore->threads;
+  while (thr)
+    {
+      if (thr->process == process)
+	  break;
+      thr = thr->next;
+    }
+  return thr;
+}
+
+static threadentry_t *find_threadentry_by_id (__gthread_t id)
+{
+  threadentry_t *thr;
+  if (!threadstore)
+    return NULL;
+  thr = threadstore->threads;
+  while (thr)
+    {
+      if (thr->id == id)
+	  break;
+      thr = thr->next;
+    }
+  return thr;
+}
+
+int
+__gthread_join (__gthread_t thread, void **value_ptr)
+{
+  threadentry_t *thr;
+
+  if (!(thr = find_threadentry_by_id (thread)))
+    return ESRCH;
+
+  /* FIXME: This is very ugly, use SIGF_SINGLE */
+  while (!thr->finished)
+    WaitTime(0, 1000);
+
+  if (value_ptr)
+    *value_ptr = thr->result;
+  return 0;
+}
+
+int
+__gthread_detach (__gthread_t thread)
+{
+  threadentry_t *thr = find_threadentry_by_id (thread);
+  if (!thr)
+    return ESRCH;
+  thr->detached = 1;
+  return 0;
+}
+
+int
+__gthread_equal (__gthread_t t1, __gthread_t t2)
+{
+  return t1 == t2;
+}
+
+__gthread_t
+__gthread_self (void)
+{
+  struct TaskPPC *task;
+  threadentry_t *thr;
+  __gthread_t id;
+
+  __gthread_once (&threadstore_once, init_threadstore);
+  if (!threadstore)
+    return -1;
+
+  task = FindTaskPPC (NULL);
+  ObtainSemaphoreSharedPPC (&threadstore->sem);
+  if ((thr = find_threadentry_by_process ((struct TaskPPC *)task)))
+    {
+      id = thr->id;
+    }
+  else
+    /* FIXME: Record this thread */
+    id = -1;
+
+  ReleaseSemaphorePPC (&threadstore->sem);
+  return id;
+}
+
+int
+__gthread_yield (void)
+{
+  struct TaskPPC* thisTask = FindTaskPPC(NULL);
+  SetTaskPriPPC(thisTask, thisTask->tp_Task.tc_Node.ln_Pri); //reschedule
+
+  return 0;
+}
+/******************************************************************************/
+
+/**
+ * Remove the given thread from the condition wait list.
+ */
+static void
+__gthread_remove_thread_from_cond_wait_list (__internal_gthread_cond_t *cond, threadentry_t *thr)
+{
+  threadentry_t *cur_thr, *prev_thr;
+
+  prev_thr = NULL;
+  cur_thr = cond->u.i.first_in_cond_wait_list;
+  while (cur_thr)
+    {
+      if (cur_thr == thr)
+	{
+	  if (!prev_thr)
+	    cond->u.i.first_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
+	  else
+	    prev_thr->next_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
+	  break;
+	}
+
+      prev_thr = cur_thr;
+      cur_thr = cur_thr->next_in_cond_wait_list;
+    }
+}
+
+int
+__gthread_cond_init (__gthread_cond_t *cond)
+{
+  memset(cond, 0, sizeof(*cond));
+  return 0;
+}
+
+int
+__gthread_cond_signal (__gthread_cond_t *__cond)
+{
+  __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
+  threadentry_t *thr;
+
+  __gthread_once (&threadstore_once, init_threadstore);
+  if (!threadstore)
+    return ENOMEM;
+
+  /* Most of the time, we are called with the same mutex being locked that is
+   * supplied to __gthread_cond_wait(). However,  most of the time is not always,
+   * so we have to make the lists manipulation atomic on our own.
+   */
+  ObtainSemaphorePPC (&threadstore->sem);
+
+  if ((thr = cond->u.i.first_in_cond_wait_list))
+    {
+      /* Remove us from the list, then signal */
+      cond->u.i.first_in_cond_wait_list = thr->next_in_cond_wait_list;
+      thr->next_in_cond_wait_list = NULL;
+
+      SignalPPC (thr->process, SIGF_SINGLE);
+    }
+
+  ReleaseSemaphorePPC (&threadstore->sem);
+
+  return 0;
+}
+
+int
+__gthread_cond_broadcast (__gthread_cond_t *__cond)
+{
+  /* Initialize our private threadstore, but only once */
+  __gthread_once (&threadstore_once, init_threadstore);
+
+  __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
+  threadentry_t *thr;
+
+  if (!threadstore)
+    return ENOMEM;
+
+  /* See __gthread_cond_signal() */
+  ObtainSemaphorePPC (&threadstore->sem);
+
+  thr = cond->u.i.first_in_cond_wait_list;
+  cond->u.i.first_in_cond_wait_list = NULL;
+
+  while (thr)
+    {
+      threadentry_t *next_thr = thr->next_in_cond_wait_list;
+
+      thr->next_in_cond_wait_list = NULL;
+
+      SignalPPC (thr->process, SIGF_SINGLE);
+
+      thr = next_thr;
+    }
+
+  ReleaseSemaphorePPC (&threadstore->sem);
+
+  return 0;
+}
+
+/**
+ * Prepare cond_wait.
+ */
+static void
+__gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t *cond, __gthread_mutex_t *mutex)
+{
+  /* Enqueue us into this thread's dedicated cond wait list */
+  ObtainSemaphorePPC (&threadstore->sem);
+  self_thr->next_in_cond_wait_list = cond->u.i.first_in_cond_wait_list;
+  cond->u.i.first_in_cond_wait_list = self_thr;
+
+  /* Along the way, clear SIGF_SINGLE bit to avoid spurious signals */
+  SetSignalPPC (0L, SIGF_SINGLE);
+
+  ReleaseSemaphorePPC (&threadstore->sem);
+
+  /* TODO: Set a condition variable, which the notifier is supposed to change
+   * to avoid more suspsious signals. However, the caller is supposed to check
+   * the condition anyway, so suspsious wakes are perhaps acceptable.
+   */
+  __gthread_mutex_unlock (mutex);
+}
+
+int
+__gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
+{
+  __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
+  __gthread_t self = __gthread_self ();
+  threadentry_t *self_thr;
+
+  if (!(self_thr = find_threadentry_by_id (self)))
+    return EINVAL;
+
+  __gthread_cond_wait_prepare (self_thr, cond, mutex);
+
+  /* Wait for anyone notifiying us */
+  while (!(WaitPPC (SIGF_SINGLE) & SIGF_SINGLE));
+
+  __gthread_mutex_lock (mutex);
+
+  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
+   * the cond's waiting list
+   */
+  return 0;
+}
+
+int
+__gthread_cond_wait_recursive (__gthread_cond_t *__cond,
+			       __gthread_recursive_mutex_t *__mutex)
+{
+  /* Every recursive mutex operation in this file forwards to its plain
+   * counterpart, so the wait does the same.
+   *
+   * Caveat: __gthread_mutex_unlock() drops exactly one level, so if the
+   * caller holds the mutex more than once the semaphore stays obtained for
+   * the duration of the wait and a signaller needing it would block.
+   * libstdc++ holds it once for a condition wait, which is the case this
+   * covers.
+   */
+  return __gthread_cond_wait (__cond, (__gthread_mutex_t *) __mutex);
+}
+
+int
+__gthread_cond_timedwait (__gthread_cond_t *__cond,
+			  __gthread_mutex_t *mutex,
+			  const __gthread_time_t *abs_timeout)
+{
+  uint32_t sigs;
+  __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
+  __gthread_t self = __gthread_self ();
+  threadentry_t *self_thr;
+
+  if (!(self_thr = find_threadentry_by_id (self)))
+    return EINVAL;
+
+  __gthread_cond_wait_prepare (self_thr, cond, mutex);
+
+  /* Wait for anyone notifiying us or a timeout, note that according to
+   * some docs we should not wait on other signals when using SIGF_SINGLE,
+   * but we do it nonetheless.  */
+
+  ULONG timer = __gthread_wait_usec (abs_timeout);
+  sigs = timer ? WaitTime (SIGF_SINGLE, timer) : 0;
+
+  __gthread_mutex_lock (mutex);
+
+  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
+   * the cond's waiting list, but if this was a timeout, we have not yet been
+   * removed. So we remove ourselves. This is safe, even if we have been removed.
+   */
+  if (!(sigs & SIGF_SINGLE))
+    {
+      ObtainSemaphorePPC (&threadstore->sem);
+      __gthread_remove_thread_from_cond_wait_list (cond, self_thr);
+      ReleaseSemaphorePPC (&threadstore->sem);
+      return ETIMEDOUT;
+    }
+  return 0;
+}
+
+int
+__gthread_cond_destroy (__gthread_cond_t *__cond UNUSED)
+{
+  return 0;
+}
+
+#ifdef __cplusplus
+}
+#endif

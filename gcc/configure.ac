@@ -2109,7 +2109,7 @@ case ${enable_threads} in
     # default
     target_thread_file='single'
     ;;
-  aix | amigaos | dce | lynx | mipssde | posix | rtems | \
+  aix | amigaos | dce | lynx | mipssde | posix | rtems | warpos | \
   single | tpf | vxworks | win32 | mcf)
     target_thread_file=${enable_threads}
     ;;

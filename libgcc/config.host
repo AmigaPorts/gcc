@@ -1270,6 +1270,14 @@ powerpc-xilinx-eabi*)
 	tmake_file="${tmake_file} rs6000/t-ppccomm rs6000/t-crtstuff t-crtstuff-pic t-fdpbit"
 	extra_parts="$extra_parts crtbegin.o crtend.o crtbeginS.o crtendS.o crtbeginT.o ecrti.o ecrtn.o ncrti.o ncrtn.o"
 	;;
+powerpc-*-warpos*)
+	tmake_file="${tmake_file} rs6000/t-ppccomm rs6000/t-savresfgpr t-fdpbit"
+	if test x${target_thread_file} = xwarpos; then
+		tmake_file="${tmake_file} rs6000/t-gthr-warpos"
+	fi
+	# The WarpOS SDK supplies wosstart68k.o, startupwos.o and end.o.
+	extra_parts=""
+	;;
 powerpc-*-amigaos*)
 	tmake_file="${tmake_file} rs6000/t-savresfgpr rs6000/t-amigaos"
 	;;
