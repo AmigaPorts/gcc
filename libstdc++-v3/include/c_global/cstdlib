@@ -201,7 +201,7 @@ _GLIBCXX_END_NAMESPACE_VERSION
 #undef strtoull
 #undef strtof
 
-// On AmigaOS 4, newlib and clib4 provide strtold but clib2 does not.
+// On AmigaOS 4, import strtold from newlib and clib4 as provided by libc.
 #if !defined (__amigaos4__) || !defined (__CLIB2__)
 #undef strtold
 #endif

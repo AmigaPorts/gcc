@@ -1,5 +1,5 @@
-// Both newlib and clib4 provide strtold.  The clib2 SDK declares it
-// without providing the symbol, so <cstdlib> must still work without it.
+// On AmigaOS 4, <cstdlib> should expose std::strtold for both newlib
+// and clib4.  Keep the clib2 runtime variants on their existing API.
 // { dg-do link }
 
 #include <cstdlib>
