@@ -222,6 +222,7 @@ objc_thread_detach (SEL selector, id object, id argument)
 int
 objc_thread_set_priority (int priority)
 {
+#ifdef __MORPHOS__
   int sys_priority = 0;
 
   switch (priority)
@@ -238,26 +239,30 @@ objc_thread_set_priority (int priority)
       break;
     }
 
-	SetTaskPri(FindTask(0), sys_priority);
-
-	return 0;
+  SetTaskPri (FindTask (0), sys_priority);
+  return 0;
+#else
+  return __gthread_objc_thread_set_priority (priority);
+#endif
 }
 
 /* Return the current thread's priority.  */
 int
 objc_thread_get_priority (void)
 {
-	LONG priority = 0;
+#ifdef __MORPHOS__
+  LONG priority = 0;
 
-	NewGetTaskAttrsA(FindTask(0), &priority, sizeof (priority), TASKINFOTYPE_PRI, NULL);
-
-	if (priority < -10)
-		return OBJC_THREAD_LOW_PRIORITY;
-
-	if (priority < 0)
-		return OBJC_THREAD_BACKGROUND_PRIORITY;
-
-	return OBJC_THREAD_INTERACTIVE_PRIORITY;
+  NewGetTaskAttrsA (FindTask (0), &priority, sizeof (priority),
+		    TASKINFOTYPE_PRI, NULL);
+  if (priority < -10)
+    return OBJC_THREAD_LOW_PRIORITY;
+  if (priority < 0)
+    return OBJC_THREAD_BACKGROUND_PRIORITY;
+  return OBJC_THREAD_INTERACTIVE_PRIORITY;
+#else
+  return __gthread_objc_thread_get_priority ();
+#endif
 }
 
 /* Yield our process time to another thread.  Any BUSY waiting that is
@@ -266,7 +271,9 @@ objc_thread_get_priority (void)
 void
 objc_thread_yield (void)
 {
-//  __gthread_objc_thread_yield ();
+#ifndef __MORPHOS__
+  __gthread_objc_thread_yield ();
+#endif
 }
 
 /* Terminate the current thread.  Doesn't return.  Actually, if it
@@ -280,9 +287,12 @@ objc_thread_exit (void)
   objc_mutex_unlock (__objc_runtime_mutex);
 
   /* Call the backend to terminate the thread.  */
-//  return __gthread_objc_thread_exit ();
-  Wait(0);
-  __builtin_trap();
+#ifdef __MORPHOS__
+  Wait (0);
+  __builtin_trap ();
+#else
+  return __gthread_objc_thread_exit ();
+#endif
 }
 
 /* Returns an integer value which uniquely describes a thread.  Must
@@ -290,10 +300,13 @@ objc_thread_exit (void)
 objc_thread_t
 objc_thread_id (void)
 {
-	ULONG pid = 0;
-	NewGetTaskAttrsA(FindTask(0), &pid, sizeof (pid), TASKINFOTYPE_PID, NULL);
-	return (objc_thread_t)(size_t) pid;
-//  return __gthread_objc_thread_id ();
+#ifdef __MORPHOS__
+  ULONG pid = 0;
+  NewGetTaskAttrsA (FindTask (0), &pid, sizeof (pid), TASKINFOTYPE_PID, NULL);
+  return (objc_thread_t) (size_t) pid;
+#else
+  return __gthread_objc_thread_id ();
+#endif
 }
 
 /* Sets the thread's local storage pointer.  Returns 0 if successful
@@ -301,9 +314,13 @@ objc_thread_id (void)
 int
 objc_thread_set_data (void *value)
 {
-	NewSetTaskAttrsA(FindTask(0), (APTR)value, sizeof (ULONG), TASKINFOTYPE_USERDATA, 0);
-	return 0;
-//  return __gthread_objc_thread_set_data (value);
+#ifdef __MORPHOS__
+  NewSetTaskAttrsA (FindTask (0), (APTR) value, sizeof (ULONG),
+		    TASKINFOTYPE_USERDATA, 0);
+  return 0;
+#else
+  return __gthread_objc_thread_set_data (value);
+#endif
 }
 
 /* Returns the thread's local storage pointer.  Returns NULL on
@@ -311,10 +328,13 @@ objc_thread_set_data (void *value)
 void *
 objc_thread_get_data (void)
 {
-	ULONG rc = 0;
-	NewGetTaskAttrsA(FindTask(0), &rc, sizeof (ULONG), TASKINFOTYPE_USERDATA, 0);
-	return (void *)rc;
-//  return __gthread_objc_thread_get_data ();
+#ifdef __MORPHOS__
+  ULONG rc = 0;
+  NewGetTaskAttrsA (FindTask (0), &rc, sizeof (ULONG), TASKINFOTYPE_USERDATA, 0);
+  return (void *) rc;
+#else
+  return __gthread_objc_thread_get_data ();
+#endif
 }
 
 /* Public mutex functions */
@@ -454,8 +474,7 @@ objc_mutex_trylock (objc_mutex_t mutex)
     
   /* Call the backend to try to lock the mutex.  */
 #ifdef __MORPHOS__
-  if (AttemptSemaphore((struct SignalSemaphore *)mutex->backend))
-	status = 0;
+  status = AttemptSemaphore ((struct SignalSemaphore *) mutex->backend) ? 0 : -1;
 #else
   status = __gthread_objc_mutex_trylock (mutex);
 #endif
