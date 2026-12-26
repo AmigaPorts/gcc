@@ -2514,7 +2514,20 @@ rtx
 m68k_legitimize_sibcall_address (rtx x)
 {
   gcc_assert (MEM_P (x));
-  if (sibcall_operand (XEXP (x, 0), VOIDmode))
+  rtx addr = XEXP (x, 0);
+  bool direct = sibcall_operand (addr, VOIDmode);
+#if defined(TARGET_AMIGAOS)
+  /* With -fbaserel, bbb-baserel.cc makes the address of a variable, such as
+     an array of machine code, relative to a4.  A jump can't take that.  */
+  if (flag_pic >= 3 && symbolic_operand (addr, VOIDmode))
+    {
+      poly_int64 offset;
+      rtx base = strip_offset (addr, &offset);
+      if (SYMBOL_REF_P (base) && !SYMBOL_REF_FUNCTION_P (base))
+	direct = false;
+    }
+#endif
+  if (direct)
     return x;
 
   /* m68k_is_ok_for_sibcall picked a scratch address register that carries
