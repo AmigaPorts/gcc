@@ -13,7 +13,6 @@
 #include <string.h>
 #include <sys/time.h>
 
-#include <hardware/atomic.h>
 #pragma pack(push,2)
 #include <dos/dos.h>
 #include <powerpc/powerpc_protos.h>
@@ -34,19 +33,6 @@ extern "C"
 #endif
 
 /******************************************************************************/
-
-typedef struct
-{
-  union
-  {
-    __gthread_once_t gonce;
-    struct
-    {
-      volatile int done;
-      volatile int started;
-    } i;
-  } u;
-} __internal_gthread_once_t;
 
 typedef struct
 {
@@ -88,8 +74,8 @@ struct threadentry
   struct TaskPPC *process;
   int id;
 
-  /* The task that is going to join us */
-  struct TaskPPC *joiner_task;
+  /* Only one joiner may claim the entry.  */
+  int joining;
 
   /* The call to entry() has already been returned */
   int finished;
@@ -134,30 +120,41 @@ __gthread_active_p (void)
 
 /******************************************************************************/
 
-
-int __gthread_once (__gthread_once_t *__once, void (*__func) (void))
+/* The SDK's std::call_once does not catch exceptions from the callback.
+   A cleanup in this frame lets a waiter retry even with those headers.  */
+static void
+reset_once (__gthread_once_t **guard)
 {
-	__internal_gthread_once_t *once = (__internal_gthread_once_t *)__once;
-
-	if(__once == NULL || __func == NULL) {
-		return EINVAL;
-	}
-	if(!once->u.i.done) {
-		if(ATOMIC_STORE((LONG *) &once->u.i.started, 1) == 0) {
-			(*__func) ();
-			once->u.i.done = TRUE;
-		} else {
-			/* Ugly but better than failing... */
-			while(!once->u.i.done)
-			{
-				struct TaskPPC* thisTask = FindTaskPPC(NULL);
-				SetTaskPriPPC(thisTask, thisTask->tp_Task.tc_Node.ln_Pri); //reschedule
-			}
-		}
-	}
-	return 0;
+  if (*guard)
+    __atomic_store_n (&(*guard)->data1, 0, __ATOMIC_RELEASE);
 }
 
+int
+__gthread_once (__gthread_once_t *once, void (*func) (void))
+{
+  if (!once || !func)
+    return EINVAL;
+
+  /* Preserve the SDK's two-word layout.  Only the first word is needed:
+     zero means idle, -1 means running, and 1 means complete.  */
+  for (;;)
+    {
+      int state = __atomic_load_n (&once->data1, __ATOMIC_ACQUIRE);
+      if (state == 1)
+	return 0;
+      if (state == 0
+	  && __atomic_compare_exchange_n (&once->data1, &state, -1, 0,
+					  __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+	{
+	  __gthread_once_t *guard __attribute__ ((cleanup (reset_once))) = once;
+	  func ();
+	  guard = NULL;
+	  __atomic_store_n (&once->data1, 1, __ATOMIC_RELEASE);
+	  return 0;
+	}
+      __gthread_yield ();
+    }
+}
 
 /******************************************************************************/
 
@@ -258,8 +255,14 @@ __gthread_key_delete (__gthread_key_t __key)
 {
   ObtainSemaphorePPC (&keystore->sem);
 
-  /* TODO: Free the occupied storage for each entry */
-  keystore->keys[__key.id].first = NULL;
+  struct key *key = &keystore->keys[__key.id];
+  while (key->first)
+    {
+      keyentry_t *entry = key->first;
+      key->first = entry->next;
+      FreePooledPPC (keystore->keyentry_pool, entry, sizeof (*entry));
+    }
+  key->destroy = NULL;
 
   ReleaseSemaphorePPC (&keystore->sem);
   return 0;
@@ -292,9 +295,10 @@ __gthread_getspecific (__gthread_key_t __key)
   this_task = FindTaskPPC(NULL);
 
   ObtainSemaphoreSharedPPC (&keystore->sem);
-  entry = find_keyentry(__key.id, this_task);
+  entry = find_keyentry (__key.id, this_task);
+  const void *value = entry ? entry->data : NULL;
   ReleaseSemaphorePPC (&keystore->sem);
-  return entry?((void*)entry->data):NULL;
+  return (void *) value;
 }
 
 int
@@ -571,51 +575,81 @@ bailout:
   threadstore = NULL;
 }
 
-static int __gthread_entry(STRPTR args UNUSED, LONG length UNUSED, APTR execbase UNUSED)
+/* Unlink before invoking a destructor.  It may set the key again, delete
+   a key or move the key array by allocating additional keys.  Bound the
+   retries as for POSIX thread-specific data, then discard any leftovers.  */
+static void
+destroy_thread_keys (struct TaskPPC *task)
 {
-  struct TaskPPC *task;
-  threadentry_t *thr;
-  int i;
+  if (__atomic_load_n (&keystore_once.data1, __ATOMIC_ACQUIRE) != 1
+      || !keystore)
+    return;
 
-  /* Wait for the parent task to enqueue the process in the global list */
-  while (!(WaitPPC (SIGBREAKF_CTRL_F) & SIGBREAKF_CTRL_F));
-  task = FindTaskPPC (NULL);
-  thr = (threadentry_t *)((struct TaskPPC*)task)->tp_Task.tc_UserData;
-
-  thr->result = thr->entry(thr->args);
-
-  /* Invoke destructors of all non-NULL thread specifics.
-   *
-   * keystore is created only by __gthread_key_create() (through
-   * __gthread_once (&keystore_once, init_keystore)), so in a program that
-   * creates threads but never makes a thread-specific key it is still NULL
-   * here.  sem is its first member, so &keystore->sem was address 0 and
-   * ObtainSemaphorePPC() faulted: measured on WarpOS as a Data Storage
-   * exception with DAR 0000002C, in the thread task right after the body
-   * returned.  Nothing to destroy in that case, so skip the whole loop
-   * rather than allocate a keystore no one asked for.
-   */
-  if (keystore)
+  ObtainSemaphorePPC (&keystore->sem);
+  enum { destructor_iterations = 4 };
+  for (int pass = 0; pass <= destructor_iterations; ++pass)
     {
-      ObtainSemaphorePPC (&keystore->sem);
-      for (i = 0; i < keystore->num_key_entries; i++)
+      int count = keystore->num_key_entries;
+      int called = 0;
+      for (int i = 0; i < count; ++i)
 	{
-	  void (*destroy)(void *);
-	  keyentry_t *key;
-
-	  if (!(destroy = keystore->keys[i].destroy))
+	  keyentry_t **link = &keystore->keys[i].first;
+	  while (*link && (*link)->task != task)
+	    link = &(*link)->next;
+	  if (!*link)
 	    continue;
 
-	  if (!(key = find_keyentry (i, task)))
-	    continue;
-
-	  if (key->data)
-	    destroy ((void *)key->data);
+	  keyentry_t *entry = *link;
+	  *link = entry->next;
+	  const void *data = entry->data;
+	  void (*destroy) (void *) = keystore->keys[i].destroy;
+	  FreePooledPPC (keystore->keyentry_pool, entry, sizeof (*entry));
+	  if (pass < destructor_iterations && data && destroy)
+	    {
+	      ReleaseSemaphorePPC (&keystore->sem);
+	      destroy ((void *) data);
+	      ObtainSemaphorePPC (&keystore->sem);
+	      called = 1;
+	    }
 	}
-      ReleaseSemaphorePPC (&keystore->sem);
+      if (!called)
+	break;
     }
+  ReleaseSemaphorePPC (&keystore->sem);
+}
 
+/* Caller holds threadstore->sem and owns the last reference.  */
+static void
+remove_threadentry (threadentry_t *thr)
+{
+  threadentry_t **link = &threadstore->threads;
+  while (*link != thr)
+    link = &(*link)->next;
+  *link = thr->next;
+  FreeVecPPC (thr);
+}
+
+static int
+__gthread_entry (STRPTR args UNUSED, LONG length UNUSED, APTR execbase UNUSED)
+{
+  /* Wait for the parent to publish our entry.  */
+  while (!(WaitPPC (SIGBREAKF_CTRL_F) & SIGBREAKF_CTRL_F))
+    ;
+  struct TaskPPC *task = FindTaskPPC (NULL);
+  threadentry_t *thr = (threadentry_t *) task->tp_Task.tc_UserData;
+  void *result = thr->entry (thr->args);
+  destroy_thread_keys (task);
+
+  /* Publish both fields under the same lock used by join and detach.
+     Clear the task pointer before WarpOS can recycle it.  */
+  ObtainSemaphorePPC (&threadstore->sem);
+  task->tp_Task.tc_UserData = NULL;
+  thr->process = NULL;
+  thr->result = result;
   thr->finished = 1;
+  if (thr->detached)
+    remove_threadentry (thr);
+  ReleaseSemaphorePPC (&threadstore->sem);
   return 0;
 }
 
@@ -656,10 +690,9 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
   threadentry->process->tp_Task.tc_UserData = threadentry;
   ReleaseSemaphorePPC (&threadstore->sem);
 
-  /* Signal that we have enqueued the task */
-  SignalPPC (threadentry->process, SIGBREAKF_CTRL_F);
-
+  /* The child can detach itself and finish before SignalPPC returns.  */
   *thread = threadentry->id;
+  SignalPPC (threadentry->process, SIGBREAKF_CTRL_F);
   return 0;
 }
 
@@ -696,27 +729,59 @@ static threadentry_t *find_threadentry_by_id (__gthread_t id)
 int
 __gthread_join (__gthread_t thread, void **value_ptr)
 {
-  threadentry_t *thr;
+  __gthread_once (&threadstore_once, init_threadstore);
+  if (!threadstore)
+    return ENOMEM;
 
-  if (!(thr = find_threadentry_by_id (thread)))
-    return ESRCH;
+  ObtainSemaphorePPC (&threadstore->sem);
+  threadentry_t *thr = find_threadentry_by_id (thread);
+  if (!thr || thr->detached || thr->joining)
+    {
+      int error = thr ? EINVAL : ESRCH;
+      ReleaseSemaphorePPC (&threadstore->sem);
+      return error;
+    }
+  if (thr->process == FindTaskPPC (NULL))
+    {
+      ReleaseSemaphorePPC (&threadstore->sem);
+      return EDEADLK;
+    }
 
-  /* FIXME: This is very ugly, use SIGF_SINGLE */
+  /* Claim the entry before dropping the lock while the worker runs.  */
+  thr->joining = 1;
   while (!thr->finished)
-    WaitTime(0, 1000);
-
+    {
+      ReleaseSemaphorePPC (&threadstore->sem);
+      WaitTime (0, 1000);
+      ObtainSemaphorePPC (&threadstore->sem);
+    }
   if (value_ptr)
     *value_ptr = thr->result;
+  remove_threadentry (thr);
+  ReleaseSemaphorePPC (&threadstore->sem);
   return 0;
 }
 
 int
 __gthread_detach (__gthread_t thread)
 {
+  __gthread_once (&threadstore_once, init_threadstore);
+  if (!threadstore)
+    return ENOMEM;
+
+  ObtainSemaphorePPC (&threadstore->sem);
   threadentry_t *thr = find_threadentry_by_id (thread);
-  if (!thr)
-    return ESRCH;
-  thr->detached = 1;
+  if (!thr || thr->detached || thr->joining)
+    {
+      int error = thr ? EINVAL : ESRCH;
+      ReleaseSemaphorePPC (&threadstore->sem);
+      return error;
+    }
+  if (thr->finished)
+    remove_threadentry (thr);
+  else
+    thr->detached = 1;
+  ReleaseSemaphorePPC (&threadstore->sem);
   return 0;
 }
 
@@ -726,29 +791,26 @@ __gthread_equal (__gthread_t t1, __gthread_t t2)
   return t1 == t2;
 }
 
+/* The calling thread's entry stays live until it returns, but a
+   concurrent join can remove another node during the traversal.  */
+static threadentry_t *
+current_threadentry (void)
+{
+  __gthread_once (&threadstore_once, init_threadstore);
+  if (!threadstore)
+    return NULL;
+
+  ObtainSemaphoreSharedPPC (&threadstore->sem);
+  threadentry_t *thr = find_threadentry_by_process (FindTaskPPC (NULL));
+  ReleaseSemaphorePPC (&threadstore->sem);
+  return thr;
+}
+
 __gthread_t
 __gthread_self (void)
 {
-  struct TaskPPC *task;
-  threadentry_t *thr;
-  __gthread_t id;
-
-  __gthread_once (&threadstore_once, init_threadstore);
-  if (!threadstore)
-    return -1;
-
-  task = FindTaskPPC (NULL);
-  ObtainSemaphoreSharedPPC (&threadstore->sem);
-  if ((thr = find_threadentry_by_process ((struct TaskPPC *)task)))
-    {
-      id = thr->id;
-    }
-  else
-    /* FIXME: Record this thread */
-    id = -1;
-
-  ReleaseSemaphorePPC (&threadstore->sem);
-  return id;
+  threadentry_t *thr = current_threadentry ();
+  return thr ? thr->id : -1;
 }
 
 int
@@ -885,10 +947,9 @@ int
 __gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
 {
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
-  __gthread_t self = __gthread_self ();
-  threadentry_t *self_thr;
+  threadentry_t *self_thr = current_threadentry ();
 
-  if (!(self_thr = find_threadentry_by_id (self)))
+  if (!self_thr)
     return EINVAL;
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
@@ -927,10 +988,9 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
 {
   uint32_t sigs;
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
-  __gthread_t self = __gthread_self ();
-  threadentry_t *self_thr;
+  threadentry_t *self_thr = current_threadentry ();
 
-  if (!(self_thr = find_threadentry_by_id (self)))
+  if (!self_thr)
     return EINVAL;
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);

@@ -5,6 +5,9 @@
 #if !defined (__WARPOS__) || !defined (WARPUP) || !defined (NEWLIB)
 #error Missing WarpOS target macros
 #endif
+#if !defined (__newlib__) || defined (__libnix__) || defined (__ixemul__)
+#error Wrong WarpOS C library macros
+#endif
 #if defined (__MORPHOS__) || defined (__amigaos4__)
 #error Wrong PowerPC ABI
 #endif

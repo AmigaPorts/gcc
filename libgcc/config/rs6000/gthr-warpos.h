@@ -32,13 +32,22 @@ typedef struct { int data1, data2; } __gthread_once_t;
 
 typedef struct { long unsigned int id; } __gthread_key_t;
 
-/* Should cover at least as much data as the maximum of sizeof(struct SignalSemaphore)
- * and sizeof(pthread_mutex_t)
- */
-typedef struct { char data[60]; } __gthread_mutex_t;
-typedef struct { char data[60]; } __gthread_recursive_mutex_t;
+/* Preserve the SDK storage sizes and align embedded semaphores and pointers
+   even when the preceding member is a byte.  */
+typedef struct
+{
+  char data[60] __attribute__ ((__aligned__ (4)));
+} __gthread_mutex_t;
 
-typedef struct { char data[8]; } __gthread_cond_t;
+typedef struct
+{
+  char data[60] __attribute__ ((__aligned__ (4)));
+} __gthread_recursive_mutex_t;
+
+typedef struct
+{
+  char data[8] __attribute__ ((__aligned__ (4)));
+} __gthread_cond_t;
 
 typedef int __gthread_t;
 typedef struct { int seconds; long nanoseconds;} __gthread_time_t;

@@ -1,1 +1,4 @@
 LIB2ADD += $(srcdir)/config/rs6000/gthr-warpos.c
+
+# Run the once guard cleanup if a C++ initializer throws through libgcc.
+gthr-warpos$(objext): INTERNAL_CFLAGS += -fexceptions

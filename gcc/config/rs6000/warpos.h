@@ -39,9 +39,6 @@
 #undef  WCHAR_TYPE_SIZE
 #define WCHAR_TYPE_SIZE 32
 
-#define IS_MCLIB(__MCL__)                                             \
-  (warpos_mclib_name && strcmp(warpos_mclib_name, __MCL__) == 0)
-
 #undef TARGET_OS_CPP_BUILTINS
 #define TARGET_OS_CPP_BUILTINS()                                       \
   do                                                                   \
@@ -57,24 +54,9 @@
       builtin_assert ("cpu=powerpc");                                  \
       builtin_assert ("machine=powerpc");                              \
       builtin_assert ("system=warpos");                                \
-      if (IS_MCLIB ("ixemul"))                                         \
-	{                                                              \
-	  builtin_define_std ("ixemul");                               \
-	  builtin_define_std ("__ixemul");                             \
-	  builtin_define_std ("__ixemul__");                           \
-	}                                                              \
-      else if (IS_MCLIB ("libnix"))                                    \
-	{                                                              \
-	  builtin_define_std ("libnix");                               \
-	  builtin_define_std ("__libnix");                             \
-	  builtin_define_std ("__libnix__");                           \
-	}                                                              \
-      else if (!warpos_mclib_name || IS_MCLIB ("newlib"))              \
-	{                                                              \
-	  builtin_define_std ("newlib");                               \
-	  builtin_define_std ("__newlib");                             \
-	  builtin_define_std ("__newlib__");                           \
-	}                                                              \
+      builtin_define_std ("newlib");                                   \
+      builtin_define_std ("__newlib");                                 \
+      builtin_define_std ("__newlib__");                               \
       builtin_define ("__saveds=__attribute__((__saveds__))");         \
       TARGET_OS_SYSV_CPP_BUILTINS ();                                  \
     }                                                                  \
@@ -150,6 +132,7 @@
    discard it.  -mno-relocatable still opts out.  */
 #undef SUBTARGET_DRIVER_SELF_SPECS
 #define SUBTARGET_DRIVER_SELF_SPECS                                   \
+  "%{mclib=*:%{!mclib=newlib:%eWarpOS only supports Newlib}}",          \
   "%{mbaserel32|mresident32:%eWarpOS does not support DREL addressing}", \
   "%{!mrelocatable:%{!mno-relocatable:-mrelocatable}}"
 

@@ -2,7 +2,7 @@
 
 mclib=
 Target RejectNegative Joined Var(warpos_mclib_name)
-Select C library to use
+Select the WarpOS C library (newlib only).
 
 ; Diagnose unsupported MorphOS options before invoking the assembler.
 mbaserel32
