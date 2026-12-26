@@ -2101,6 +2101,9 @@ esac
 
 # Check if a valid thread package
 case ${enable_threads} in
+  morphos)
+    target_thread_file=morphos
+    ;;
   "" | no)
     # No threads
     target_thread_file='single'
@@ -2110,7 +2113,7 @@ case ${enable_threads} in
     target_thread_file='single'
     ;;
   aix | amigaos | dce | lynx | mipssde | posix | rtems | \
-  single | tpf | vxworks | win32 | mcf | morphos)
+  single | tpf | vxworks | win32 | mcf)
     target_thread_file=${enable_threads}
     ;;
   *)
