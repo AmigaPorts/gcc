@@ -3680,6 +3680,12 @@ cat > conftest.big <<EOF
  0010 00000001 00000012 00000018 00000000  ................
  0020 00000008 04000000 0844               .........D      @&t@
 EOF
+# The same, from a format that pads sections to 4 bytes, such as Amiga hunks.
+cat > conftest.pad <<EOF
+ 0000 00000010 00000000 017a0001 781a0004  .........z..x...
+ 0010 00000001 00000012 00000018 00000000  ................
+ 0020 00000008 04000000 08440000           .........D..    @&t@
+EOF
   # If the assembler didn't choke, and we can objdump,
   # and we got the correct data, then succeed.
   # The text in the here-document typically retains its unix-style line
@@ -3689,7 +3695,8 @@ EOF
   && $gcc_cv_objdump -s -j .eh_frame conftest.o 2>/dev/null \
      | tail -3 > conftest.got \
   && { diff -b conftest.lit conftest.got > /dev/null 2>&1 \
-    || diff -b conftest.big conftest.got > /dev/null 2>&1; }
+    || diff -b conftest.big conftest.got > /dev/null 2>&1 \
+    || diff -b conftest.pad conftest.got > /dev/null 2>&1; }
   then
     gcc_cv_as_eh_frame=yes
   elif AC_TRY_COMMAND($gcc_cv_as -o conftest.o --traditional-format /dev/null); then
