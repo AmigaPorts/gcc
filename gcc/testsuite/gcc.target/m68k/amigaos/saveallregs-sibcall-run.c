@@ -24,7 +24,7 @@ __asm__ ("	.text\n"
 	 "	move.l	d1,_seen\n"
 	 "	rts\n");
 
-/* With -fbaserel on the 68000, a tail call would jump through a0.  */
+/* With -mpcrel on the 68000, a tail call would jump through a0.  */
 __attribute__ ((noipa)) __saveallregs void
 call_touch (void)
 {

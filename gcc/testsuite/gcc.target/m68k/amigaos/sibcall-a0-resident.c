@@ -1,9 +1,9 @@
 /* A sibcall's target is loaded into a0 (STATIC_CHAIN_REGNUM) unless it is a
    direct call that m68k_symbolic_jump can branch to.
-   With -resident a direct target goes in a register too; under
-   -mregparm=3 a pointer argument is in a0,
-   so such a call jumps through a1 instead: the target must not replace
-   the argument.  A call with nothing in a0 jumps through a0.  */
+   With -resident only data is addressed from a4: a direct target is
+   called and jumped to by name, as without it, also when a pointer
+   argument is in a0 under -mregparm=3.  sibcall-a0-pcrel.c has the
+   calls through a register.  */
 
 /* { dg-do compile } */
 /* { dg-skip-if "amiga register-parameter ABI" { ! { m68k-*-amigaos* } } } */
@@ -26,10 +26,9 @@ dir_int (ulong x)
   return ext_int (x);
 }
 
-/* dir_ptr loads the target into a1 and jumps through it; dir_int jumps
-   through a0.  */
-/* { dg-final { scan-assembler-times "lea _ext_ptr,a1" 1 } } */
-/* { dg-final { scan-assembler-not "lea _ext_ptr,a0" } } */
-/* { dg-final { scan-assembler-times "jmp \\(a1\\)" 1 } } */
-/* { dg-final { scan-assembler-times "jmp \\(a0\\)" 1 } } */
+/* Both tail calls are direct jumps.  */
+/* { dg-final { scan-assembler-times "jra _ext_ptr" 1 } } */
+/* { dg-final { scan-assembler-times "jra _ext_int" 1 } } */
+/* { dg-final { scan-assembler-not "lea _ext_" } } */
+/* { dg-final { scan-assembler-not "jmp \\(a\[01\]\\)" } } */
 /* { dg-final { scan-assembler-not "jsr" } } */

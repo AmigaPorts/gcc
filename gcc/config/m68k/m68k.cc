@@ -803,6 +803,18 @@ m68k_option_override (void)
 	 clear how intentional that is.  */
       flag_no_function_cse = 1;
     }
+#if defined(TARGET_AMIGAOS)
+  else if (flag_pic >= 3)
+    {
+      /* -fbaserel and -resident for the 68000 (-mpcrel excludes them).
+	 Only data is addressed from a4: code is relocated by the loader,
+	 and the address of a function is an absolute one already when it
+	 is loaded into a register, so call and jump to it directly.  */
+      m68k_symbolic_call_var = M68K_SYMBOLIC_CALL_JSR;
+
+      m68k_symbolic_jump = "jra %a0";
+    }
+#endif
 
   switch (m68k_symbolic_call_var)
     {
@@ -2419,8 +2431,8 @@ m68k_ok_for_sibcall_p (tree decl, tree exp)
   /* An interrupt handler restores every register it used before the
      jump, the call-clobbered ones too, so a target that
      m68k_legitimize_sibcall_address loads into a0 or a1 (a direct call
-     that m68k_symbolic_jump cannot branch to: -m68000 with -fbaserel,
-     -resident, -fpic or -mpcrel) would be overwritten by the restore.  */
+     that m68k_symbolic_jump cannot branch to: -m68000 -mpcrel) would
+     be overwritten by the restore.  */
   if (kind == m68k_fk_interrupt_handler && m68k_symbolic_jump == NULL)
     return false;
 
@@ -6756,7 +6768,7 @@ output_sibcall (rtx x)
    middle end makes the thunk, as any other function, if "this" is in a
    register, or if the function is a saveallregs one: the thunk has to be one
    too.  It does so on AmigaOS also if the thunk can't branch to the
-   function, as with -fbaserel on the 68000: there are no GOT entries.  */
+   function, as with -mpcrel on the 68000: there are no GOT entries.  */
 
 static bool
 m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT, HOST_WIDE_INT,
