@@ -1,7 +1,7 @@
 /* Plain libobjc must provide allocation and synchronization even when
    the program does not link the MorphOS OB framework.  */
 /* { dg-do link { target powerpc-*-morphos* } } */
-/* { dg-options "-fobjc-exceptions" } */
+/* { dg-options "-fobjc-exceptions -mbaserel32" } */
 
 #include <objc/Object.h>
 #include <objc/runtime.h>

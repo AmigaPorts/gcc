@@ -5221,13 +5221,6 @@ build_function_type_for_method (tree return_type, tree method,
   else
     ftype = build_function_type_vec (return_type, argtypes);
 
-#ifdef TARGET_USES_MORPHOS_OPT
-  if (TARGET_BASEREL)
-    ftype =
-      build_type_attribute_variant (ftype, tree_cons (get_identifier ("saveds"),
-				    NULL_TREE, TYPE_ATTRIBUTES (ftype)));
-#endif
-
   release_tree_vector (argtypes);
   return ftype;
 }

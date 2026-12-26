@@ -291,9 +291,5 @@ mclib=default|!mclib=*: %(endfile_morphos_default); \
 #undef HAVE_AS_TLS
 #define HAVE_AS_TLS 0
 
-/* Use morphos.opt */
-
-#define TARGET_USES_MORPHOS_OPT 1
-
 #undef DRIVER_SELF_SPECS
 #define DRIVER_SELF_SPECS "%{!fno-common:-fcommon}"
