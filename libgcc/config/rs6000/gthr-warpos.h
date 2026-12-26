@@ -58,12 +58,8 @@ typedef struct { int seconds; long nanoseconds;} __gthread_time_t;
 #define __GTHREAD_HAS_COND 1
 
 #define __GTHREAD_ONCE_INIT {0,0}
-//#define __GTHREAD_MUTEX_INIT 0
 #define __GTHREAD_MUTEX_INIT_FUNCTION(mx) __gthread_mutex_init(mx)
-//#define __GTHREAD_RECURSIVE_MUTEX_INIT 0
 #define __GTHREAD_RECURSIVE_MUTEX_INIT_FUNCTION(mx) __gthread_recursive_mutex_init(mx)
-
-//#define __GTHREAD_COND_INIT 0
 #define __GTHREAD_COND_INIT_FUNCTION(cond) __gthread_cond_init(cond)
 
 #ifdef __cplusplus

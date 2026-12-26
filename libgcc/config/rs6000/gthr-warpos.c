@@ -44,7 +44,8 @@ typedef struct
     {
       struct SignalSemaphorePPC sem;
       uint8_t recursive;
-      uint8_t acquired;
+      uint8_t initialized;
+      unsigned int acquired;
     } i;
   } u;
 } __internal_gthread_mutex_t;
@@ -63,7 +64,23 @@ typedef struct
 
 /******************************************************************************/
 
-#include "gthr-amigaos-asserts.h"
+/* The once flag uses an atomic int.  The SDK exports opaque storage for
+   mutexes and conditions, so check both its size and its alignment.  */
+_Static_assert (__atomic_always_lock_free (sizeof (int), 0),
+		"WarpOS once needs atomic int");
+_Static_assert (sizeof (__gthread_mutex_t) >= sizeof (__internal_gthread_mutex_t)
+		&& _Alignof (__gthread_mutex_t)
+		   >= _Alignof (__internal_gthread_mutex_t),
+		"WarpOS mutex storage");
+_Static_assert (sizeof (__gthread_recursive_mutex_t)
+		>= sizeof (__internal_gthread_mutex_t)
+		&& _Alignof (__gthread_recursive_mutex_t)
+		   >= _Alignof (__internal_gthread_mutex_t),
+		"WarpOS recursive mutex storage");
+_Static_assert (sizeof (__gthread_cond_t) >= sizeof (__internal_gthread_cond_t)
+		&& _Alignof (__gthread_cond_t)
+		   >= _Alignof (__internal_gthread_cond_t),
+		"WarpOS condition storage");
 
 /******************************************************************************/
 
@@ -94,10 +111,10 @@ struct threadentry
   void *(*entry) (void*);
   void *args;
 
-  /* The next thread in the condition wait list. A thread can only be in one
-   * cond wait list so we can embed the linking in this structure.
-   */
+  /* A thread can only wait on one condition.  wait_link points to the
+     link that contains this entry, or is NULL once it was notified.  */
   struct threadentry *next_in_cond_wait_list;
+  struct threadentry **wait_link;
 };
 
 typedef struct threadentry threadentry_t;
@@ -208,14 +225,14 @@ static void init_keystore(void)
 {
   if (!(keystore = (keystore_t *)AllocVecPPC (sizeof(*keystore), MEMF_CLEAR, 0L)))
     return;
-  InitSemaphorePPC(&keystore->sem);
-
-  if (!(keystore->keyentry_pool = CreatePoolPPC(MEMF_PUBLIC, 0x100000, 0x50000)))
-    goto bailout;
-  return;
-bailout:
-  if (keystore)
-    FreeVecPPC (keystore);
+  if (InitSemaphorePPC (&keystore->sem) == SSPPC_SUCCESS)
+    {
+      keystore->keyentry_pool = CreatePoolPPC (MEMF_PUBLIC, 0x100000, 0x50000);
+      if (keystore->keyentry_pool)
+	return;
+      FreeSemaphorePPC (&keystore->sem);
+    }
+  FreeVecPPC (keystore);
   keystore = NULL;
 }
 
@@ -336,8 +353,16 @@ __gthread_setspecific (__gthread_key_t __key, const void *__v)
 /******************************************************************************/
 
 int
-__gthread_mutex_destroy (__gthread_mutex_t *__mutex UNUSED)
+__gthread_mutex_destroy (__gthread_mutex_t *__mutex)
 {
+  __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *) __mutex;
+
+  if (!mx->u.i.initialized)
+    return EINVAL;
+  if (mx->u.i.acquired)
+    return EBUSY;
+  FreeSemaphorePPC (&mx->u.i.sem);
+  mx->u.i.initialized = 0;
   return 0;
 }
 
@@ -346,9 +371,13 @@ __gthread_mutex_init (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  InitSemaphorePPC (&mx->u.i.sem);
-  mx->u.i.recursive = 0;
-  mx->u.i.acquired = 0;
+  /* WarpOS requires zeroed input and allocates a private reserve.  The
+     SDK's noexcept std::mutex constructor ignores the return code, so
+     keep failed objects away from the semaphore APIs, including free.  */
+  memset (&mx->u.i, 0, sizeof (mx->u.i));
+  if (InitSemaphorePPC (&mx->u.i.sem) != SSPPC_SUCCESS)
+    return ENOMEM;
+  mx->u.i.initialized = 1;
   return 0;
 }
 
@@ -357,6 +386,8 @@ __gthread_mutex_lock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
+  if (!mx->u.i.initialized)
+    return ENOMEM;
   ObtainSemaphorePPC (&mx->u.i.sem);
   if (!mx->u.i.recursive && mx->u.i.acquired)
     {
@@ -373,6 +404,8 @@ __gthread_mutex_trylock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
+  if (!mx->u.i.initialized)
+    return ENOMEM;
   if (AttemptSemaphorePPC (&mx->u.i.sem))
     {
       if (!mx->u.i.recursive && mx->u.i.acquired)
@@ -391,6 +424,8 @@ __gthread_mutex_unlock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
+  if (!mx->u.i.initialized)
+    return ENOMEM;
   mx->u.i.acquired--;
   ReleaseSemaphorePPC (&mx->u.i.sem);
   return 0;
@@ -488,6 +523,8 @@ __gthread_mutex_timedlock (__gthread_mutex_t *__mutex,
 
   if (__mutex == NULL || abs_timeout == NULL)
     return EINVAL;
+  if (!mx->u.i.initialized)
+    return ENOMEM;
 
   for (;;)
     {
@@ -571,20 +608,23 @@ static void init_threadstore (void)
 
   if (!(threadstore = (threadstore_t *)AllocVecPPC (sizeof(*threadstore), MEMF_CLEAR, 0L)))
     return;
-  InitSemaphorePPC (&threadstore->sem);
+  if (InitSemaphorePPC (&threadstore->sem) != SSPPC_SUCCESS)
+    goto bailout;
   /* A default-constructed std::thread::id has native handle zero.  */
   threadstore->next_thread_id = 1;
 
   /* Create thread structure for this thread (aka root thread) */
   if (!(thr = __gthread_new_threadentry ()))
-    goto bailout;
+    {
+      FreeSemaphorePPC (&threadstore->sem);
+      goto bailout;
+    }
   thr->process = FindTaskPPC(NULL);
 
   threadstore->threads = thr;
   return;
 bailout:
-  if (threadstore)
-    FreeVecPPC (threadstore);
+  FreeVecPPC (threadstore);
   threadstore = NULL;
 }
 
@@ -893,30 +933,33 @@ __gthread_yield (void)
 }
 /******************************************************************************/
 
-/**
- * Remove the given thread from the condition wait list.
- */
+/* Caller holds threadstore->sem and the entry is still queued.  */
 static void
-__gthread_remove_thread_from_cond_wait_list (__internal_gthread_cond_t *cond, threadentry_t *thr)
+unlink_cond_waiter (threadentry_t *thr)
 {
-  threadentry_t *cur_thr, *prev_thr;
+  threadentry_t *next = thr->next_in_cond_wait_list;
+  *thr->wait_link = next;
+  if (next)
+    next->wait_link = thr->wait_link;
+  thr->wait_link = NULL;
+  thr->next_in_cond_wait_list = NULL;
+}
 
-  prev_thr = NULL;
-  cur_thr = cond->u.i.first_in_cond_wait_list;
-  while (cur_thr)
-    {
-      if (cur_thr == thr)
-	{
-	  if (!prev_thr)
-	    cond->u.i.first_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
-	  else
-	    prev_thr->next_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
-	  break;
-	}
-
-      prev_thr = cur_thr;
-      cur_thr = cur_thr->next_in_cond_wait_list;
-    }
+/* A signal can dequeue us after WaitTime expires, while we reacquire
+   the mutex.  In that case the signal wins and the condition itself
+   may already have been destroyed.  Otherwise unlink our own entry,
+   including on spurious wakes, before the next wait can start.  */
+static int
+finish_cond_wait (threadentry_t *thr, int result)
+{
+  ObtainSemaphorePPC (&threadstore->sem);
+  if (thr->wait_link)
+    unlink_cond_waiter (thr);
+  else
+    result = 0;
+  SetSignalPPC (0L, SIGF_SINGLE);
+  ReleaseSemaphorePPC (&threadstore->sem);
+  return result;
 }
 
 int
@@ -944,10 +987,7 @@ __gthread_cond_signal (__gthread_cond_t *__cond)
 
   if ((thr = cond->u.i.first_in_cond_wait_list))
     {
-      /* Remove us from the list, then signal */
-      cond->u.i.first_in_cond_wait_list = thr->next_in_cond_wait_list;
-      thr->next_in_cond_wait_list = NULL;
-
+      unlink_cond_waiter (thr);
       SignalPPC (thr->process, SIGF_SINGLE);
     }
 
@@ -971,18 +1011,10 @@ __gthread_cond_broadcast (__gthread_cond_t *__cond)
   /* See __gthread_cond_signal() */
   ObtainSemaphorePPC (&threadstore->sem);
 
-  thr = cond->u.i.first_in_cond_wait_list;
-  cond->u.i.first_in_cond_wait_list = NULL;
-
-  while (thr)
+  while ((thr = cond->u.i.first_in_cond_wait_list))
     {
-      threadentry_t *next_thr = thr->next_in_cond_wait_list;
-
-      thr->next_in_cond_wait_list = NULL;
-
+      unlink_cond_waiter (thr);
       SignalPPC (thr->process, SIGF_SINGLE);
-
-      thr = next_thr;
     }
 
   ReleaseSemaphorePPC (&threadstore->sem);
@@ -998,7 +1030,11 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
 {
   /* Enqueue us into this thread's dedicated cond wait list */
   ObtainSemaphorePPC (&threadstore->sem);
-  self_thr->next_in_cond_wait_list = cond->u.i.first_in_cond_wait_list;
+  threadentry_t *head = cond->u.i.first_in_cond_wait_list;
+  self_thr->next_in_cond_wait_list = head;
+  if (head)
+    head->wait_link = &self_thr->next_in_cond_wait_list;
+  self_thr->wait_link = &cond->u.i.first_in_cond_wait_list;
   cond->u.i.first_in_cond_wait_list = self_thr;
 
   /* Along the way, clear SIGF_SINGLE bit to avoid spurious signals */
@@ -1006,10 +1042,6 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
 
   ReleaseSemaphorePPC (&threadstore->sem);
 
-  /* TODO: Set a condition variable, which the notifier is supposed to change
-   * to avoid more suspsious signals. However, the caller is supposed to check
-   * the condition anyway, so suspsious wakes are perhaps acceptable.
-   */
   __gthread_mutex_unlock (mutex);
 }
 
@@ -1024,15 +1056,10 @@ __gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  /* Wait for anyone notifiying us */
-  while (!(WaitPPC (SIGF_SINGLE) & SIGF_SINGLE));
-
+  while (!(WaitPPC (SIGF_SINGLE) & SIGF_SINGLE))
+    ;
   __gthread_mutex_lock (mutex);
-
-  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
-   * the cond's waiting list
-   */
-  return 0;
+  return finish_cond_wait (self_thr, 0);
 }
 
 int
@@ -1065,27 +1092,10 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  /* Wait for anyone notifiying us or a timeout, note that according to
-   * some docs we should not wait on other signals when using SIGF_SINGLE,
-   * but we do it nonetheless.  */
-
   ULONG timer = __gthread_wait_usec (abs_timeout);
   sigs = timer ? WaitTime (SIGF_SINGLE, timer) : 0;
-
   __gthread_mutex_lock (mutex);
-
-  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
-   * the cond's waiting list, but if this was a timeout, we have not yet been
-   * removed. So we remove ourselves. This is safe, even if we have been removed.
-   */
-  if (!(sigs & SIGF_SINGLE))
-    {
-      ObtainSemaphorePPC (&threadstore->sem);
-      __gthread_remove_thread_from_cond_wait_list (cond, self_thr);
-      ReleaseSemaphorePPC (&threadstore->sem);
-      return ETIMEDOUT;
-    }
-  return 0;
+  return finish_cond_wait (self_thr, sigs & SIGF_SINGLE ? 0 : ETIMEDOUT);
 }
 
 int

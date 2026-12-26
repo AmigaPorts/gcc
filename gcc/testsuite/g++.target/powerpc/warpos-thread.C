@@ -2,6 +2,7 @@
 // { dg-do run { target { powerpc-*-warpos* && native } } }
 // { dg-options "-std=gnu++17 -fexceptions" }
 
+#include <cerrno>
 #include <mutex>
 #include <thread>
 
@@ -29,6 +30,19 @@ main ()
 {
   const auto root = std::this_thread::get_id ();
   if (root == std::thread::id ())
+    __builtin_abort ();
+
+  /* Even an already expired wait must relock the mutex and leave the
+     condition with no outstanding waiter.  */
+  __gthread_mutex_t mutex;
+  __gthread_cond_t cond;
+  __gthread_time_t expired = { 0, 0 };
+  if (__gthread_mutex_init (&mutex) || __gthread_cond_init (&cond)
+      || __gthread_mutex_lock (&mutex)
+      || __gthread_cond_timedwait (&cond, &mutex, &expired) != ETIMEDOUT
+      || __gthread_mutex_trylock (&mutex) != EBUSY
+      || __gthread_mutex_unlock (&mutex) || __gthread_cond_destroy (&cond)
+      || __gthread_mutex_destroy (&mutex))
     __builtin_abort ();
 
   std::once_flag flag;
