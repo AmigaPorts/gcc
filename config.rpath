@@ -159,6 +159,9 @@ if test "$with_gnu_ld" = yes; then
         ld_shlibs=no
       fi
       ;;
+    morphos*)
+      ld_shlibs=no
+      ;;
     netbsd*)
       ;;
     solaris* | sysv5*)

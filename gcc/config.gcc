@@ -3174,6 +3174,15 @@ powerpc-*-rtems*)
 	extra_options="${extra_options} rs6000/sysv4.opt rs6000/linux64.opt"
 	tmake_file="${tmake_file} rs6000/t-fprules rs6000/t-rtems rs6000/t-ppccomm"
 	;;
+powerpc-*-morphos*)
+	tm_file="${tm_file} elfos.h rs6000/sysv4.h rs6000/morphos.h rs6000/morphos-stdint.h"
+	tm_p_file="${tm_p_file} rs6000/drel-protos.h"
+	extra_options="${extra_options} rs6000/sysv4.opt rs6000/morphos.opt"
+	extra_parts="crtbegin.o crtend.o"
+	tmake_file="${tmake_file} rs6000/t-fprules rs6000/t-ppcgas rs6000/t-ppcos rs6000/t-ppccomm rs6000/t-morphos"
+	extra_objs="${extra_objs} drel.o"
+	use_gcc_tgmath=yes
+	;;
 powerpc*-*-linux*)
 	tm_file="${tm_file} elfos.h gnu-user.h linux.h freebsd-spec.h rs6000/sysv4.h"
 	extra_options="${extra_options} rs6000/sysv4.opt"

@@ -201,7 +201,7 @@ typedef uint64_t gcov_type_unsigned;
 #endif
 #endif
 
-#if defined (HOST_HAS_F_SETLKW)
+#if defined (HOST_HAS_F_SETLKW) && !defined (RS6000_DREL)
 #define GCOV_LOCKED 1
 #else
 #define GCOV_LOCKED 0

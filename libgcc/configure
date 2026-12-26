@@ -5828,6 +5828,7 @@ case $target_thread_file in
     tpf)	thread_header=config/s390/gthr-tpf.h ;;
     vxworks)	thread_header=config/gthr-vxworks.h ;;
     win32)	thread_header=config/i386/gthr-win32.h ;;
+    morphos)	thread_header=config/rs6000/gthr-morphos.h ;;
     mcf)	thread_header=config/i386/gthr-mcf.h ;;
     *)
         as_fn_error $? "No known header for threading model '$target_thread_file'." "$LINENO" 5
@@ -7219,4 +7220,3 @@ if test -n "$ac_unrecognized_opts" && test "$enable_option_checking" != no; then
   { $as_echo "$as_me:${as_lineno-$LINENO}: WARNING: unrecognized options: $ac_unrecognized_opts" >&5
 $as_echo "$as_me: WARNING: unrecognized options: $ac_unrecognized_opts" >&2;}
 fi
-

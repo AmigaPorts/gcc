@@ -38,4 +38,12 @@
 // workaround in gthr-posix.h and at link-time for static linking.
 #define _GLIBCXX_GTHREAD_USE_WEAK 0
 
+#ifdef __MORPHOS__
+// Disable the libstdc++ weak reference logic completely for MorphOS because
+// it is broken.
+#define _GLIBCXX_USE_WEAK_REF 0
+// Make use of __cxa_thread_atexit_impl
+#define _GLIBCXX_HAVE___CXA_THREAD_ATEXIT_IMPL 1
+#endif
+
 #endif

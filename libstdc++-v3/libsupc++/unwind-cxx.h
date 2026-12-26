@@ -37,7 +37,7 @@
 #include <bits/atomic_word.h>
 #include <cxxabi.h>
 
-#ifdef _GLIBCXX_HAVE_SYS_SDT_H
+#if defined(_GLIBCXX_HAVE_SYS_SDT_H) && !defined(__MORPHOS__)
 #include <sys/sdt.h>
 /* We only want to use stap probes starting with v3.  Earlier versions
    added too much startup cost.  */

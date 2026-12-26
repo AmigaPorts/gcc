@@ -44,6 +44,7 @@ case $1 in
     tpf)	thread_header=config/s390/gthr-tpf.h ;;
     vxworks)	thread_header=config/gthr-vxworks.h ;;
     win32)	thread_header=config/i386/gthr-win32.h ;;
+    morphos)	thread_header=config/rs6000/gthr-morphos.h ;;
     mcf)	thread_header=config/i386/gthr-mcf.h ;;
     *)
         AC_MSG_ERROR([No known header for threading model '$1'.])
@@ -51,4 +52,3 @@ case $1 in
 esac
 AC_SUBST(thread_header)
 ])
-

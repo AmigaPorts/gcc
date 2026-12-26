@@ -157,6 +157,10 @@ call_ ## FUNC (void)					\
 # define USE_TM_CLONE_REGISTRY 0
 #endif
 
+#ifdef __MORPHOS__
+extern const char __EH_FRAME_BEGIN__[];
+#endif
+
 /* We do not want to add the weak attribute to the declarations of these
    routines in unwind-dw2-fde.h because that will cause the definition of
    these symbols to be weak as well.
@@ -255,6 +259,13 @@ STATIC func_ptr __DTOR_LIST__[1]
   __attribute__((section(".dtors"), aligned(__alignof__(func_ptr))))
   = { (func_ptr) (-1) };
 #endif /* __DTOR_LIST__ alternatives */
+
+#if defined (__MORPHOS__) && defined (HIDDEN_DTOR_LIST_END)
+/* Match the section in crtend.o.  The marker is outside the r13-relative
+   data area and must not be accessed with a DREL relocation.  */
+extern func_ptr __DTOR_END__[]
+  __attribute__ ((section (".dtors"), visibility ("hidden")));
+#endif
 #endif /* USE_INITFINI_ARRAY */
 
 #ifdef USE_EH_FRAME_REGISTRY
@@ -373,6 +384,7 @@ extern void __cxa_finalize (void *) TARGET_ATTRIBUTE_WEAK;
 
    This routine does not need to be run if none of the following clauses are
    true, as it will not do anything, so can be removed.  */
+
 #if defined(CRTSTUFFS_O) || !defined(FINI_ARRAY_SECTION_ASM_OP) \
   || USE_TM_CLONE_REGISTRY || defined(USE_EH_FRAME_REGISTRY)
 static void __attribute__((used))
@@ -397,7 +409,9 @@ __do_global_dtors_aux (void)
   {
     /* Safer version that makes sure only .dtors function pointers are
        called even if the static variable is maliciously changed.  */
+#ifndef __MORPHOS__
     extern func_ptr __DTOR_END__[] __attribute__((visibility ("hidden")));
+#endif
     static size_t dtor_idx;
     const size_t max_idx = __DTOR_END__ - __DTOR_LIST__ - 1;
     func_ptr *dtor_list;
@@ -433,6 +447,11 @@ __do_global_dtors_aux (void)
   if (__deregister_frame_info)
     __deregister_frame_info (__EH_FRAME_BEGIN__);
 #endif
+#endif
+
+#ifdef __MORPHOS__
+  if (__deregister_frame_info)
+    __deregister_frame_info (__EH_FRAME_BEGIN__);
 #endif
 
   completed = 1;
@@ -692,9 +711,24 @@ func_ptr __TMC_END__[]
 static void __attribute__((used))
 __do_global_ctors_aux (void)
 {
+#ifdef __MORPHOS__
+  if (__register_frame_info)
+  {
+    static struct object object;
+    __register_frame_info (__EH_FRAME_BEGIN__, &object);
+  }
+  func_ptr *p = __CTOR_END__ - 1;
+  func_ptr f;
+  while((f = *p) != (func_ptr) -1)
+  {
+    f ();
+    p--;
+  }
+#else
   func_ptr *p;
   for (p = __CTOR_END__ - 1; *p != (func_ptr) -1; p--)
     (*p) ();
+#endif
 }
 
 /* Stick a call to __do_global_ctors_aux into the .init section.  */

@@ -204,6 +204,9 @@ case "${host}" in
     AC_CHECK_FUNCS(_wfopen)
     GCC_CHECK_TLS
     ;;
+  *-morphos*)
+    GLIBCXX_CHECK_COMPILER_FEATURES
+    ;;
   *-netbsd* | *-openbsd*)
     SECTION_FLAGS='-ffunction-sections -fdata-sections'
     AC_SUBST(SECTION_FLAGS) 
