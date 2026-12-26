@@ -868,6 +868,11 @@ output_call_frame_info (int for_eh)
   dw_cie_version = 1;
   if (return_reg >= 256 || dwarf_version > 2)
     dw_cie_version = 3;
+#ifdef TARGET_AMIGAOS
+  /* gas shortens the location advances only after a version 1 CIE.  */
+  if (for_eh)
+    dw_cie_version = 1;
+#endif
   dw2_asm_output_data (1, dw_cie_version, "CIE Version");
 
   augmentation[0] = 0;
