@@ -115,12 +115,6 @@ save_reg_p (int reg)
 	return true;
     }
 
-#ifdef RS6000_DREL
-  if (reg == 13 && TARGET_BASEREL
-      && (crtl->calls_eh_return || crtl->saves_all_registers))
-    return true;
-#endif
-
   return !call_used_or_fixed_reg_p (reg) && df_regs_ever_live_p (reg);
 }
 
@@ -755,15 +749,15 @@ rs6000_stack_info (void)
     info->rop_hash_size = 8;
 
 #ifdef TARGET_BASEREL
-  /* Check if the function wants to set up the baserel register.  */
+  /* Check if the function wants to set up the baserel register (r2).  */
   if (TARGET_BASEREL
       && current_function_decl
-      && lookup_attribute (RS6000_RESTORE_ATTRIBUTE,
+      && lookup_attribute ("baserel_restore",
 			   TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl))))
     {
       info->baserel_save_p = 1;
       info->baserel_size = reg_size;
-      df_set_regs_ever_live (RS6000_BASEREL_REGNO, true);
+      df_set_regs_ever_live (2, true);
       info->calls_p = 1;
     }
 #endif /* TARGET_BASEREL */
@@ -1290,12 +1284,6 @@ rs6000_function_ok_for_sibcall (tree decl, tree exp)
     fntype = TREE_TYPE (decl);
   else
     fntype = TREE_TYPE (TREE_TYPE (CALL_EXPR_FN (exp)));
-
-#ifdef RS6000_DREL
-  if (TARGET_BASEREL && current_function_decl
-      && lookup_attribute ("saveds", TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl))))
-    return false;
-#endif
 
   /* We can't do it if the called function has more vector parameters
      than the current function; there's nowhere to put the VRsave code.  */
@@ -2839,11 +2827,6 @@ rs6000_get_separate_components (void)
       || (flag_pic && DEFAULT_ABI == ABI_DARWIN))
     bitmap_clear_bit (components, RS6000_PIC_OFFSET_TABLE_REGNUM);
 
-#ifdef RS6000_DREL
-  if (TARGET_BASEREL)
-    bitmap_clear_bit (components, 13);
-#endif
-
   /* The FPRs we need saved to the frame.  */
   if ((info->savres_strategy & SAVE_INLINE_FPRS)
       && (info->savres_strategy & REST_INLINE_FPRS))
@@ -2920,11 +2903,6 @@ rs6000_components_for_bb (basic_block bb)
       || bitmap_bit_p (gen, LR_REGNO)
       || bitmap_bit_p (kill, LR_REGNO))
     bitmap_set_bit (components, 0);
-
-#ifdef RS6000_DREL
-  if (info->baserel_save_p)
-    bitmap_set_bit (components, 0);
-#endif
 
   /* The TOC save.  */
   if (bitmap_bit_p (in, TOC_REGNUM)
@@ -3718,7 +3696,7 @@ rs6000_emit_prologue (void)
 #ifdef TARGET_BASEREL
   if (info->baserel_save_p && TARGET_BASEREL)
     {
-      /* Store the baserel register into the frame.  */
+      /* Store r2 (baserel base register) into the frame.  */
       rtx addr, reg, mem;
       rtx_insn *insn;
 
@@ -3726,7 +3704,7 @@ rs6000_emit_prologue (void)
 			   GEN_INT (info->baserel_save_offset + frame_off));
       mem = gen_frame_mem (reg_mode, addr);
 
-      reg = gen_rtx_REG (reg_mode, RS6000_BASEREL_REGNO);
+      reg = gen_rtx_REG (reg_mode, 2);
       insn = emit_move_insn (mem, reg);
       rs6000_frame_related (insn, frame_reg_rtx, sp_off - frame_off,
 			    NULL_RTX, NULL_RTX);
@@ -4194,10 +4172,7 @@ rs6000_emit_prologue (void)
     }
 #endif
 
-#ifdef RS6000_DREL
-  if (info->baserel_save_p)
-    emit_insn (gen_restore_r13 ());
-#elif defined (TARGET_BASEREL)
+#ifdef TARGET_BASEREL
   /* Emit a blockage to prevent r2-dependent instructions from moving
      into the prologue; r2 is set up later in amigaos_function_end_prologue.  */
   if (info->baserel_save_p && TARGET_BASEREL)
@@ -4266,10 +4241,7 @@ rs6000_output_savres_externs (FILE *file)
 	}
     }
 
-#ifdef RS6000_DREL
-  if (info->baserel_save_p)
-    fprintf (file, "\t.extern __restore_r13\n");
-#elif defined (TARGET_BASEREL)
+#ifdef TARGET_BASEREL
   if (info->baserel_save_p && TARGET_BASEREL)
     fprintf (file, "\t.extern __baserel_get_addr\n");
 #endif
@@ -5229,12 +5201,12 @@ rs6000_emit_epilogue (enum epilogue_type epilogue_type)
     {
       rtx addr, mem, reg;
 
-      /* Restore the baserel register from the frame.  */
+      /* Restore r2 (baserel base register) from the frame.  */
       addr = gen_rtx_PLUS (Pmode, frame_reg_rtx,
 			   GEN_INT (info->baserel_save_offset + frame_off));
       mem = gen_frame_mem (reg_mode, addr);
 
-      reg = gen_rtx_REG (reg_mode, RS6000_BASEREL_REGNO);
+      reg = gen_rtx_REG (reg_mode, 2);
       emit_move_insn (reg, mem);
 
       /* Mark register as used.  */

@@ -1596,8 +1596,7 @@ typedef struct rs6000_args
    || (TARGET_ALTIVEC && (REGNO) == VRSAVE_REGNO)		\
    || (crtl->calls_eh_return					\
        && TARGET_AIX						\
-       && (REGNO) == 2)                                         \
-   || (RS6000_SAVE_R13 && crtl->calls_eh_return && (REGNO) == 13))
+       && (REGNO) == 2))
 
 
 /* Length in units of the trampoline for entering a nested function.  */
@@ -2626,13 +2625,9 @@ while (0)
 #define RS6000_DISABLE_SCALAR_MODULO 1
 
 
-/* The AmigaOS 4 ABI uses r2 and @brel.  The DREL ABI overrides
-   these defaults in its subtarget header.  */
-#define RS6000_SAVE_R13 0
-#define RS6000_BASEREL_RELOC "brel"
-#define RS6000_BASEREL_REGNO 2
-#define RS6000_RESTORE_ATTRIBUTE "baserel_restore"
-#define RS6000_LEGITIMIZE_BASEREL_ADDRESS amigaos_legitimize_baserel_address
+/* AmigaOS 4 -mbaserel addresses writable data relative to r2.  Only the
+   AmigaOS target has the option, so give rs6000.md something that is
+   false everywhere else.  */
 #ifdef TARGET_BASEREL
 #define RS6000_BASEREL_OPERAND_P(X) \
   (TARGET_BASEREL && amigaos_baserel_operand (X))

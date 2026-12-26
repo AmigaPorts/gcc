@@ -1396,7 +1396,7 @@ static const scoped_attribute_specs *const rs6000_attribute_table[] =
 #undef TARGET_ASM_FUNCTION_EPILOGUE
 #define TARGET_ASM_FUNCTION_EPILOGUE rs6000_output_function_epilogue
 
-#ifdef TARGET_AMIGAOS4
+#ifdef TARGET_BASEREL
 extern void amigaos_function_end_prologue (FILE *);
 #undef TARGET_ASM_FUNCTION_END_PROLOGUE
 #define TARGET_ASM_FUNCTION_END_PROLOGUE amigaos_function_end_prologue
@@ -8510,11 +8510,6 @@ small_data_operand (rtx op ATTRIBUTE_UNUSED,
 #if TARGET_ELF
   rtx sym_ref;
 
-#ifdef RS6000_DREL
-  if (TARGET_BASEREL)
-    return false;
-#endif
-
   if (rs6000_sdata == SDATA_NONE || rs6000_sdata == SDATA_DATA)
     return 0;
 
@@ -9468,8 +9463,8 @@ rs6000_legitimize_address (rtx x, rtx oldx ATTRIBUTE_UNUSED,
     }
 
 #ifdef TARGET_BASEREL
-  if (RS6000_BASEREL_OPERAND_P (x))
-    return RS6000_LEGITIMIZE_BASEREL_ADDRESS (x);
+  if (TARGET_BASEREL && amigaos_baserel_operand (x))
+    return amigaos_legitimize_baserel_address (x);
 #endif
 
   extra = 0;
@@ -10138,11 +10133,6 @@ rs6000_cannot_force_const_mem (machine_mode mode ATTRIBUTE_UNUSED, rtx x)
 
   /* Allow AIX TOC TLS symbols in the constant pool,
      but not ELF TLS symbols.  */
-#ifdef RS6000_DREL
-  if (drel_baserel_referenced_p (x))
-    return true;
-#endif
-
   return TARGET_ELF && tls_referenced_p (x);
 }
 
@@ -10514,11 +10504,6 @@ rs6000_conditional_register_usage (void)
      visible to the compiler.  */
   if (fixed_regs[2] && (DEFAULT_ABI == ABI_AIX || DEFAULT_ABI == ABI_ELFv2))
     call_used_regs[2] = 0;
-
-#ifdef RS6000_DREL
-  if (TARGET_BASEREL)
-    fixed_regs[13] = call_used_regs[13] = 1;
-#endif
 
   if (DEFAULT_ABI == ABI_V4 && flag_pic == 2)
     fixed_regs[RS6000_PIC_OFFSET_TABLE_REGNUM] = 1;
@@ -11425,16 +11410,8 @@ rs6000_emit_move (rtx dest, rtx source, machine_mode mode)
 
 #ifdef TARGET_BASEREL
   /* With -mbaserel, writable data is addressed relative to r2.  */
-  if (RS6000_BASEREL_OPERAND_P (operands[1]))
-    {
-#ifdef RS6000_DREL
-      if (!can_create_pseudo_p ())
-	operands[1] = drel_legitimize_baserel_address_in_place (operands[1],
-							       operands[0]);
-      else
-#endif
-	operands[1] = RS6000_LEGITIMIZE_BASEREL_ADDRESS (operands[1]);
-    }
+  if (TARGET_BASEREL && amigaos_baserel_operand (operands[1]))
+    operands[1] = amigaos_legitimize_baserel_address (operands[1]);
 #endif
 
   /* 128-bit constant floating-point values on Darwin should really be loaded
@@ -11704,9 +11681,9 @@ rs6000_emit_move (rtx dest, rtx source, machine_mode mode)
 	    }
 
 #ifdef TARGET_BASEREL
-	  if (RS6000_BASEREL_OPERAND_P (operands[1]))
+	  if (TARGET_BASEREL && amigaos_baserel_operand (operands[1]))
 	    {
-	      emit_insn (gen_elf_base_high (target, gen_rtx_REG (Pmode, RS6000_BASEREL_REGNO),
+	      emit_insn (gen_elf_base_high (target, gen_rtx_REG (Pmode, 2),
 					    operands[1]));
 	      emit_insn (gen_elf_base_low (operands[0], target, operands[1]));
 	      return;
@@ -15293,8 +15270,8 @@ print_operand_address (FILE *file, rtx x)
     {
       output_addr_const (file, XEXP (x, 1));
 #ifdef TARGET_BASEREL
-      if (RS6000_BASEREL_OPERAND_P (x))
-	fprintf (file, "@" RS6000_BASEREL_RELOC "@l(%s)", reg_names[ REGNO (XEXP (x, 0)) ]);
+      if (TARGET_BASEREL && amigaos_baserel_operand (x))
+	fprintf (file, "@brel@l(%s)", reg_names[ REGNO (XEXP (x, 0)) ]);
       else
 #endif
       fprintf (file, "@l(%s)", reg_names[ REGNO (XEXP (x, 0)) ]);
@@ -15421,7 +15398,7 @@ rs6000_assemble_integer (rtx x, unsigned int size, int aligned_p)
   return default_assemble_integer (x, size, aligned_p);
 }
 
-#ifdef RS6000_DREL
+#if defined (RS6000_DREL) || defined (TARGET_WARPOS)
 /* Implement `TARGET_ADDR_SPACE_ZERO_ADDRESS_VALID'. Fixes loading
    SysBase from address 4. */
 
@@ -21608,108 +21585,6 @@ rs6000_elf_select_rtx_section (machine_mode mode, rtx x,
     return default_elf_select_rtx_section (mode, x, align);
 }
 
-#ifdef RS6000_DREL
-/* Copied from varasm.cc, but modified to ignore function pointers */
-static bool
-contains_data_pointers_p (tree type)
-{
-  switch (TREE_CODE (type))
-    {
-    case POINTER_TYPE:
-    case REFERENCE_TYPE:
-      return !FUNC_OR_METHOD_TYPE_P (TREE_TYPE (type));
-      /* I'm not sure whether OFFSET_TYPE needs this treatment,
-	 so I'll play safe and return 1.  */
-    case OFFSET_TYPE:
-      return true;
-
-    case RECORD_TYPE:
-    case UNION_TYPE:
-    case QUAL_UNION_TYPE:
-      {
-	tree fields;
-	/* For a type that has fields, see if the fields have pointers.  */
-	for (fields = TYPE_FIELDS (type); fields; fields = DECL_CHAIN (fields))
-	  if (TREE_CODE (fields) == FIELD_DECL
-	      && contains_data_pointers_p (TREE_TYPE (fields)))
-	    return true;
-	return false;
-      }
-
-    case ARRAY_TYPE:
-      /* An array type contains pointers if its element type does.  */
-      return contains_data_pointers_p (TREE_TYPE (type));
-
-    default:
-      return false;
-    }
-}
-
-static bool
-is_cxx_metadata_name_p (const char *name)
-{
-  if (strncmp(name, "_ZT", 3) != 0)
-    return false;
-
-  switch (name[3])
-    {
-    case 'I':
-    case 'S':
-    case 'V':
-    case 'T':
-    case 'C':
-      return true;
-    default:
-      return false;
-    }
-}
-
-/* Copied from varasm.cc */
-static inline tree
-ultimate_transparent_alias_target (tree *alias)
-{
-  tree target = *alias;
-
-  if (IDENTIFIER_TRANSPARENT_ALIAS (target))
-    {
-      gcc_assert (TREE_CHAIN (target));
-      target = ultimate_transparent_alias_target (&TREE_CHAIN (target));
-      gcc_assert (! IDENTIFIER_TRANSPARENT_ALIAS (target)
-		  && ! TREE_CHAIN (target));
-      *alias = target;
-    }
-
-  return target;
-}
-
-static bool
-rs6000_decl_needs_baserel_p (tree decl)
-{
-  if (TREE_CODE (decl) != VAR_DECL)
-    return false;
-
-  const char *section = DECL_SECTION_NAME (decl);
-  if (section)
-    {
-      if (strncmp (section, ".data", 5) == 0
-	  || strncmp (section, ".bss", 4) == 0
-	  || strncmp (section, ".sdata", 6) == 0
-	  || strncmp (section, ".sbss", 5) == 0)
-	return true;
-      else
-	return false;
-    }
-
-  if (!TREE_READONLY (decl))
-    return true;
-
-  if (is_cxx_metadata_name_p (IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (decl))))
-    return false;
-
-  return contains_data_pointers_p (TREE_TYPE (decl));
-}
-#endif
-
 /* For a SYMBOL_REF, set generic flags and then perform some
    target-specific processing.
 
@@ -21736,52 +21611,7 @@ rs6000_elf_encode_section_info (tree decl, rtx rtl, int first)
       memcpy (str + 1, XSTR (sym_ref, 0), len + 1);
       XSTR (sym_ref, 0) = ggc_alloc_string (str, len + 1);
     }
-
-#ifdef RS6000_DREL
-  if (TARGET_BASEREL && rs6000_decl_needs_baserel_p (decl)
-      && MEM_P (rtl) && SYMBOL_REF_P (XEXP (rtl, 0)))
-    SYMBOL_REF_FLAGS (XEXP (rtl, 0)) |= SYMBOL_FLAG_DREL_BASEREL;
-#endif
 }
-
-#ifdef RS6000_DREL
-static section *
-rs6000_drel_select_section (tree decl, int reloc,
-			       unsigned HOST_WIDE_INT align)
-{
-  if (TARGET_BASEREL && rs6000_decl_needs_baserel_p (decl))
-    return data_section;
-
-  return default_elf_select_section (decl, reloc, align);
-}
-
-static void
-rs6000_drel_unique_section (tree decl, int reloc)
-{
-  if (TARGET_BASEREL && rs6000_decl_needs_baserel_p (decl))
-    {
-      bool one_only = DECL_ONE_ONLY (decl) && !HAVE_COMDAT_GROUP;
-      tree id;
-      const char *name, *linkonce;
-      char *string;
-
-      id = DECL_ASSEMBLER_NAME (decl);
-      ultimate_transparent_alias_target (&id);
-      name = IDENTIFIER_POINTER (id);
-      name = targetm.strip_name_encoding (name);
-
-      /* If we're using one_only, then there needs to be a .gnu.linkonce
-	 prefix to the section name.  */
-      linkonce = one_only ? ".gnu.linkonce" : "";
-
-      string = ACONCAT ((linkonce, ".sdata.", name, NULL));
-
-      set_decl_section_name (decl, string);
-    }
-  else
-    default_unique_section (decl, reloc);
-}
-#endif
 
 static inline bool
 compare_section_name (const char *section, const char *templ)
@@ -21806,11 +21636,6 @@ rs6000_elf_in_small_data_p (const_tree decl)
   /* Functions are never in the small data area.  */
   if (TREE_CODE (decl) == FUNCTION_DECL)
     return false;
-
-#ifdef RS6000_DREL
-  if (TARGET_BASEREL && TREE_READONLY (decl))
-    return false;
-#endif
 
   if (VAR_P (decl) && DECL_SECTION_NAME (decl))
     {

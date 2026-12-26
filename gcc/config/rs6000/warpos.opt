@@ -4,13 +4,12 @@ mclib=
 Target RejectNegative Joined Var(warpos_mclib_name)
 Select C library to use
 
+; Diagnose unsupported MorphOS options before invoking the assembler.
 mbaserel32
-Target RejectNegative Mask(BASEREL)
-Generate 32-bit base-relative data accesses.
+Driver RejectNegative Undocumented
 
 mresident32
-Target Var(TARGET_RESIDENT)
-Generate reentrant executable
+Driver RejectNegative Undocumented
 
 noixemul
 Target RejectNegative Alias(mclib=, libnix)

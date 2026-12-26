@@ -1,5 +1,7 @@
 /* PowerPC WarpOS target definitions for the SDK Newlib ABI.  */
 
+#define TARGET_WARPOS 1
+
 #undef  MD_EXEC_PREFIX
 #undef  MD_STARTFILE_PREFIX
 
@@ -28,10 +30,8 @@
 #undef DWARF2_UNWIND_INFO
 #define DWARF2_UNWIND_INFO 1
 
-#ifdef TARGET_BASEREL
 #undef USE_TM_CLONE_REGISTRY
 #define USE_TM_CLONE_REGISTRY 0
-#endif
 
 #undef  WCHAR_TYPE
 #define WCHAR_TYPE "int"
@@ -101,62 +101,7 @@ do                                                                     \
     rs6000_altivec_abi = 1;                                            \
     TARGET_ALTIVEC_VRSAVE = 1;                                         \
   }                                                                    \
-  if (TARGET_RESIDENT)                                                 \
-  {                                                                    \
-    target_flags |= MASK_BASEREL;                                      \
-  }                                                                    \
-} while(0)
-
-#undef ASM_OUTPUT_ALIGNED_DECL_LOCAL
-#define ASM_OUTPUT_ALIGNED_DECL_LOCAL(FILE, DECL, NAME, SIZE, ALIGN)   \
-do {                                                                   \
-  if ((TARGET_BASEREL) && (DECL) && TREE_READONLY (DECL))              \
-    {                                                                  \
-      switch_to_section (readonly_data_section);                       \
-      ASM_OUTPUT_ALIGN (FILE, exact_log2 (ALIGN / BITS_PER_UNIT));     \
-      ASM_OUTPUT_LABEL (FILE, NAME);                                   \
-      ASM_OUTPUT_SKIP (FILE, SIZE);                                    \
-      if (!flag_inhibit_size_directive && (SIZE) > 0)                  \
-       ASM_OUTPUT_SIZE_DIRECTIVE (FILE, NAME, SIZE);                   \
-    }                                                                  \
-  else if ((DECL) && rs6000_elf_in_small_data_p (DECL))                \
-    {                                                                  \
-      switch_to_section (sbss_section);                                \
-      ASM_OUTPUT_ALIGN (FILE, exact_log2 (ALIGN / BITS_PER_UNIT));     \
-      ASM_OUTPUT_LABEL (FILE, NAME);                                   \
-      ASM_OUTPUT_SKIP (FILE, SIZE);                                    \
-      if (!flag_inhibit_size_directive && (SIZE) > 0)                  \
-       ASM_OUTPUT_SIZE_DIRECTIVE (FILE, NAME, SIZE);                   \
-    }                                                                  \
-  else                                                                 \
-    {                                                                  \
-      fprintf (FILE, "%s", LCOMM_ASM_OP);                              \
-      assemble_name ((FILE), (NAME));                                  \
-      fprintf ((FILE), "," HOST_WIDE_INT_PRINT_UNSIGNED ",%u\n",       \
-	      (SIZE), (ALIGN) / BITS_PER_UNIT);                        \
-    }                                                                  \
-  ASM_OUTPUT_TYPE_DIRECTIVE (FILE, NAME, "object");                    \
 } while (0)
-
-#undef ASM_OUTPUT_ALIGNED_BSS
-#define ASM_OUTPUT_ALIGNED_BSS(FILE, DECL, NAME, SIZE, ALIGN)          \
-do {                                                                   \
-  ASM_OUTPUT_ALIGNED_DECL_LOCAL (FILE, DECL, NAME, SIZE, ALIGN);       \
-} while (0)
-
-#undef  ASM_OUTPUT_ALIGNED_DECL_COMMON
-#define ASM_OUTPUT_ALIGNED_DECL_COMMON(FILE, DECL, NAME, SIZE, ALIGN)  \
-  do                                                                   \
-    {                                                                  \
-      if ((TARGET_BASEREL) && (DECL) && TREE_READONLY (DECL))          \
-	fprintf ((FILE), "%s", READONLY_DATA_SECTION_ASM_OP );         \
-      else                                                             \
-	fprintf ((FILE), "%s", COMMON_ASM_OP);                         \
-      assemble_name ((FILE), (NAME));                                  \
-      fprintf ((FILE), "," HOST_WIDE_INT_PRINT_UNSIGNED ",%u\n",       \
-	      (SIZE), (ALIGN) / BITS_PER_UNIT);                        \
-    }                                                                  \
-  while (0)
 
 /* Search the relocatable SDK in the configured sysroot.  */
 #undef  CPP_OS_DEFAULT_SPEC
@@ -190,8 +135,10 @@ do {                                                                   \
    be built -mrelocatable.  This is the built-in equivalent of the warpup spec
    file's *self_spec:, and unlike a flag in CFLAGS a configure script cannot
    discard it.  -mno-relocatable still opts out.  */
-#undef DRIVER_SELF_SPECS
-#define DRIVER_SELF_SPECS "%{!mrelocatable:%{!mno-relocatable:-mrelocatable}}"
+#undef SUBTARGET_DRIVER_SELF_SPECS
+#define SUBTARGET_DRIVER_SELF_SPECS                                   \
+  "%{mbaserel32|mresident32:%eWarpOS does not support DREL addressing}", \
+  "%{!mrelocatable:%{!mno-relocatable:-mrelocatable}}"
 
 #undef LIBGCC_SPEC
 #define LIBGCC_SPEC "%R/ppc-warpos/lib/libgccwos.a%s"
@@ -207,7 +154,10 @@ do {                                                                   \
 #define SUBTARGET_EXTRA_SPECS                                          \
   {"cpp_os_default", CPP_OS_DEFAULT_SPEC},
 
-#include "drel.h"
+/* WarpOS SDK callbacks use __saveds.  The relocatable ABI needs no
+   data-base register restored on entry.  */
+#define SUBTARGET_ATTRIBUTE_TABLE \
+  { "saveds", 0, 0, false, true, true, false, NULL, NULL }
 
 /* Use GNU as for the PowerPC ELF input objects.  */
 #undef TARGET_GAS
