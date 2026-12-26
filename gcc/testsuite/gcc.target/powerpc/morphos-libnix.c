@@ -3,6 +3,8 @@
 /* { dg-do compile { target powerpc-*-morphos* } } */
 /* { dg-options "-noixemul" } */
 
+/* The ixemul version of setjmp.h rejects a libnix translation unit.  */
+#include <setjmp.h>
 #include <sys/time.h>
 #include <stdlib.h>
 #include <string.h>

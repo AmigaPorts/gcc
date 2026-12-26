@@ -97,6 +97,9 @@
 %{vec:-maltivec -include altivec.h} %{fno-vec:-mno-altivec} \
 %<fvec %<fno-vec "
 
+/* The C library specs add the SDK directories after the C++ headers.
+   TOOL_INCLUDE_DIR would put ixemul before libnix in an installed SDK.  */
+#undef  TOOL_INCLUDE_DIR
 #undef  NATIVE_SYSTEM_HEADER_DIR
 
 #undef  LOCAL_INCLUDE_DIR

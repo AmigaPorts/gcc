@@ -3998,7 +3998,12 @@ if test -d ${srcdir}/gcc; then
   fi
 
   # Search for pre-installed headers if nothing else fits.
-  FLAGS_FOR_TARGET=$FLAGS_FOR_TARGET' -isystem $(build_tooldir)/include -isystem $(build_tooldir)/sys-include'
+  case "${target}" in
+    # The MorphOS specs select the C library.  An explicit -isystem for
+    # the ixemul headers would override the libnix search order.
+    powerpc-*-morphos*) ;;
+    *) FLAGS_FOR_TARGET=$FLAGS_FOR_TARGET' -isystem $(build_tooldir)/include -isystem $(build_tooldir)/sys-include' ;;
+  esac
 fi
 
 if test "x${use_gnu_ld}" = x &&
