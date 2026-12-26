@@ -47,12 +47,15 @@ extern "C" {
 /* Definition of the boolean type.
 
    Compatibility note: the Apple/NeXT runtime defines a BOOL as a
-   'signed char'.  The GNU runtime uses an 'unsigned char'.
+   'signed char'.  The GNU runtime normally uses an 'unsigned char'.
+   On Amiga targets, use the system definition in both the runtime and
+   programs that include the system headers.
 
    Important: this could change and we could switch to 'typedef bool
    BOOL' in the future.  Do not depend on the type of BOOL.  */
 
-#if defined (__MORPHOS__) || defined (__WARPOS__) || defined (__amigaos4__)
+#if defined (__MORPHOS__) || defined (__WARPOS__) \
+    || defined (__amigaos4__) || defined (__amigaos3__)
 #include <exec/types.h>
 #else
 #undef BOOL
