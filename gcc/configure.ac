@@ -2101,6 +2101,9 @@ esac
 
 # Check if a valid thread package
 case ${enable_threads} in
+  morphos)
+    target_thread_file=morphos
+    ;;
   "" | no)
     # No threads
     target_thread_file='single'

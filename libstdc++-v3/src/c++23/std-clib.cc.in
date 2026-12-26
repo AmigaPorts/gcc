@@ -627,9 +627,9 @@ export C_LIB_NAMESPACE
   using std::strtof;
 #endif
   using std::strtol;
-// As in <cstdlib>, which leaves strtold out on AmigaOS 4 without clib4.
+// Match <cstdlib>.  AmigaOS 4 newlib and clib4 provide strtold.
 #if _GLIBCXX_USE_C99_STDLIB \
-    ? !defined (__amigaos4__) || defined (__CLIB4__) \
+    ? !defined (__amigaos4__) || !defined (__CLIB2__) \
     : _GLIBCXX_HAVE_STRTOLD
   using std::strtold;
 #endif

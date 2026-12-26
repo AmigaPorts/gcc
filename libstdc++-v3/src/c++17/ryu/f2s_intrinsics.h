@@ -17,6 +17,13 @@
 #ifndef RYU_F2S_INTRINSICS_H
 #define RYU_F2S_INTRINSICS_H
 
+#ifndef UINT32_MAX
+#ifdef __MORPHOS__
+// Older SDK headers require __STDC_LIMIT_MACROS before <stdint.h>.
+#define UINT32_MAX 4294967295U
+#endif
+#endif
+
 // Defines RYU_32_BIT_PLATFORM if applicable.
 
 #if defined(RYU_FLOAT_FULL_TABLE)

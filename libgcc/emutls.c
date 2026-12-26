@@ -95,6 +95,31 @@ emutls_destroy (void *ptr)
   free (ptr);
 }
 
+#ifdef __MORPHOS__
+#ifdef __libnix
+#include <constructor.h>
+DESTRUCTOR_P(emutls_cleanup, 10000)
+#else
+__attribute__((destructor))
+static void
+emutls_cleanup (void)
+#endif
+{
+  if (emutls_key)
+    {
+      struct __emutls_array *arr = __gthread_getspecific (emutls_key);
+      if (arr)
+	{
+	    __gthread_setspecific (emutls_key, NULL);
+	    emutls_destroy (arr);
+	}
+      __gthread_key_delete (emutls_key);
+      emutls_key = 0;
+    }
+}
+
+#endif /* __MORPHOS__ */
+
 static void
 emutls_init (void)
 {

@@ -36,7 +36,14 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #endif
 
 /* FIXME: The semantics of extraBytes are not really clear.  */
+#ifdef __MORPHOS__
+/* The MorphOS OB framework supplies its own allocator and deallocator.
+   Keep the GNU runtime available to programs linking only libobjc.  */
+#pragma weak class_createInstance
+#pragma weak object_dispose
+#else
 inline
+#endif
 id
 class_createInstance (Class class, size_t extraBytes)
 {

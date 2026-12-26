@@ -1,0 +1,28 @@
+;
+
+mclib=
+Target RejectNegative Joined Var(morphos_mclib_name)
+Select C library to use
+
+mbaserel32
+Target RejectNegative Mask(BASEREL)
+Generate 32-bits relative data access
+
+mresident32
+Target Var(TARGET_RESIDENT)
+Generate reentrant executable
+
+noixemul
+Target RejectNegative Alias(mclib=, libnix)
+
+faltivec
+Driver
+
+fvec
+Driver
+
+Waltivec-long-deprecated
+Driver Alias(mwarn-altivec-long)
+
+pthread
+Driver

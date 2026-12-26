@@ -42,6 +42,16 @@
 #ifndef FASTFLOAT_FAST_FLOAT_H
 #define FASTFLOAT_FAST_FLOAT_H
 
+#ifdef __MORPHOS__
+// Older SDK headers require __STDC_LIMIT_MACROS before <stdint.h>.
+#ifndef SIZE_MAX
+#define SIZE_MAX 0xffffffff
+#endif
+#ifndef UINT64_MAX
+#define UINT64_MAX 18446744073709551615ULL
+#endif
+#endif
+
 namespace fast_float {
 
 using std::chars_format;
@@ -3043,4 +3053,3 @@ from_chars_result from_chars_advanced(const char *first, const char *last,
 } // namespace fast_float
 
 #endif
-

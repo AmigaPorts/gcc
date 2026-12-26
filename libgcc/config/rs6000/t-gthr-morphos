@@ -1,0 +1,11 @@
+# Keep each gthread facility in its own archive member.  In particular,
+# ordinary mutexes and condition waits need no timer.device code.
+LIB2ADD += $(srcdir)/config/rs6000/gthr-morphos.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-key.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-thread.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-id.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-once.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-mutex.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-timedlock.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-cond.c \
+	   $(srcdir)/config/rs6000/gthr-morphos-timedwait.c

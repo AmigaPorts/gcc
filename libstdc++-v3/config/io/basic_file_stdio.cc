@@ -440,12 +440,14 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   __basic_file<char>::showmanyc()
   {
 #if !defined(_GLIBCXX_NO_IOCTL) && !defined(_GLIBCXX_USE_STDIO_PURE)
+#if !defined(__MORPHOS__) || !defined(__libnix__)
 #ifdef FIONREAD
     // Pipes and sockets.
     int __num = 0;
     int __r = ioctl(this->fd(), FIONREAD, &__num);
     if (!__r && __num >= 0)
       return __num;
+#endif
 #endif
 #endif
 
@@ -486,4 +488,3 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
 _GLIBCXX_END_NAMESPACE_VERSION
 } // namespace
-
