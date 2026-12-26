@@ -28108,6 +28108,12 @@ rs6000_set_up_by_prologue (struct hard_reg_set_container *set)
     add_to_hard_reg_set (&set->set, Pmode, RS6000_PIC_OFFSET_TABLE_REGNUM);
   if (cfun->machine->split_stack_argp_used)
     add_to_hard_reg_set (&set->set, Pmode, 12);
+#ifdef RS6000_DREL
+  /* A __saveds callback may enter with the caller's data base.  Keep
+     every DREL access after the call to __restore_r13.  */
+  if (TARGET_BASEREL && rs6000_stack_info ()->baserel_save_p)
+    add_to_hard_reg_set (&set->set, Pmode, RS6000_BASEREL_REGNO);
+#endif
 
   /* Make sure the hard reg set doesn't include r2, which was possibly added
      via PIC_OFFSET_TABLE_REGNUM.  */

@@ -4196,7 +4196,21 @@ rs6000_emit_prologue (void)
 
 #ifdef RS6000_DREL
   if (info->baserel_save_p)
-    emit_insn (gen_restore_r13 ());
+    {
+      /* A library entry can pass its base in r12.  Large frames, CR
+	 saves and VRSAVE can all use r12 as scratch.  Keep the incoming
+	 value in the volatile count register across those saves.  */
+      rtx r12 = gen_rtx_REG (Pmode, 12);
+      for (rtx_insn *p = get_insns (); p; p = NEXT_INSN (p))
+	if (INSN_P (p) && reg_set_p (r12, p))
+	  {
+	    rtx ctr = gen_rtx_REG (Pmode, CTR_REGNO);
+	    emit_insn_before (gen_rtx_SET (ctr, r12), p);
+	    emit_move_insn (r12, ctr);
+	    break;
+	  }
+      emit_insn (gen_restore_r13 ());
+    }
 #elif defined (TARGET_BASEREL)
   /* Emit a blockage to prevent r2-dependent instructions from moving
      into the prologue; r2 is set up later in amigaos_function_end_prologue.  */

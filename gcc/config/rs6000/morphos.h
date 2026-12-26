@@ -81,10 +81,6 @@
     }                                           \
   while (0)
 
-//void morphos_rs6000_override_options (void);
-//#undef SUBTARGET_OVERRIDE_OPTIONS
-//#define SUBTARGET_OVERRIDE_OPTIONS morphos_rs6000_override_options ()
-
 #undef  CPP_SPEC
 #define CPP_SPEC "%{posix: -D_POSIX_SOURCE} %{pthread: -D_REENTRANT} %(cpp_os_default)"
 
@@ -102,7 +98,6 @@
 %<fvec %<fno-vec "
 
 #undef  NATIVE_SYSTEM_HEADER_DIR
-//#define NATIVE_SYSTEM_HEADER_DIR     "/include"
 
 #undef  LOCAL_INCLUDE_DIR
 #define LOCAL_INCLUDE_DIR        "/usr/include"
@@ -173,20 +168,6 @@ do {                                                                   \
 do {                                                                   \
   ASM_OUTPUT_ALIGNED_DECL_LOCAL (FILE, DECL, NAME, SIZE, ALIGN);       \
 } while (0)
-
-#undef  ASM_OUTPUT_ALIGNED_DECL_COMMON
-#define ASM_OUTPUT_ALIGNED_DECL_COMMON(FILE, DECL, NAME, SIZE, ALIGN)          \
-  do                                                                   \
-    {                                                                  \
-      if((TARGET_BASEREL) && (DECL) && TREE_READONLY (DECL)) \
-	fprintf ((FILE), "%s", READONLY_DATA_SECTION_ASM_OP );                         \
-      else \
-	fprintf ((FILE), "%s", COMMON_ASM_OP);                         \
-      assemble_name ((FILE), (NAME));                                  \
-      fprintf ((FILE), "," HOST_WIDE_INT_PRINT_UNSIGNED ",%u\n",         \
-	      (SIZE), (ALIGN) / BITS_PER_UNIT);                        \
-    }                                                                  \
-  while (0)
 
 /* C library */
 #define CPP_MORPHOS_DEFAULT_SPEC       "%{mclib=default|!mclib=*:%<mclib=default -mclib=ixemul} %(cpp_ixemul)"
