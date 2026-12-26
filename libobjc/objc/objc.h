@@ -52,7 +52,7 @@ extern "C" {
    Important: this could change and we could switch to 'typedef bool
    BOOL' in the future.  Do not depend on the type of BOOL.  */
 
-#ifdef __MORPHOS__
+#if defined (__MORPHOS__) || defined (__WARPOS__) || defined (__amigaos4__)
 #include <exec/types.h>
 #else
 #undef BOOL

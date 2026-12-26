@@ -78,6 +78,12 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include "objc/thr.h"               /* For objc_mutex_loc() and similar */
 #include "objc-private/objc-sync.h" /* For __objc_sync_init() */
 
+/* Allow the MorphOS OB framework to override the GNU runtime locks.  */
+#ifdef __MORPHOS__
+#pragma weak objc_sync_enter
+#pragma weak objc_sync_exit
+#endif
+
 /* We have 32 pools of locks, each of them protected by its own
    protection lock.  It's tempting to increase this number to reduce
    contention; but in our tests it is high enough.  */
@@ -174,7 +180,6 @@ static __thread lock_node_ptr *lock_cache = NULL;
 void
 __objc_sync_init (void)
 {
-#ifndef __MORPHOS__
   int i;
 
   for (i = 0; i < SYNC_NUMBER_OF_POOLS; i++)
@@ -194,10 +199,8 @@ __objc_sync_init (void)
 
       sync_pool_array[i] = new_node;
     }
-#endif
 }  
 
-#ifndef __MORPHOS__
 int
 objc_sync_enter (id object)
 {
@@ -460,5 +463,3 @@ objc_sync_exit (id object)
   /* A lock for 'object' to unlock could not be found (!!).  */
   return OBJC_SYNC_NOT_OWNING_THREAD_ERROR;
 }
-
-#endif /* MorphOS */
