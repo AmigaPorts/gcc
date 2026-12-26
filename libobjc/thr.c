@@ -210,6 +210,10 @@ objc_thread_yield (void)
 int
 objc_thread_exit (void)
 {
+#ifdef __GTHREAD_OBJC_NO_EXIT
+  /* The caller owns this task.  Do not decrement the live count.  */
+  return -1;
+#else
   /* Decrement our counter of the number of threads alive.  */
   objc_mutex_lock (__objc_runtime_mutex);
   __objc_runtime_threads_alive--;
@@ -217,6 +221,7 @@ objc_thread_exit (void)
 
   /* Call the backend to terminate the thread.  */
   return __gthread_objc_thread_exit ();
+#endif
 }
 
 /* Returns an integer value which uniquely describes a thread.  Must
@@ -522,6 +527,10 @@ objc_condition_signal (objc_condition_t condition)
 void 
 objc_thread_add (void)
 {
+#ifdef __GTHREAD_OBJC_REGISTER_THREADS
+  if (__gthread_objc_thread_add ())
+    _objc_abort ("Cannot register external thread with libobjc.\n");
+#endif
   objc_mutex_lock (__objc_runtime_mutex);
   __objc_is_multi_threaded = 1;
   __objc_runtime_threads_alive++;
@@ -539,5 +548,8 @@ objc_thread_remove (void)
   objc_mutex_lock (__objc_runtime_mutex);
   __objc_runtime_threads_alive--;
   objc_mutex_unlock (__objc_runtime_mutex);  
+#ifdef __GTHREAD_OBJC_REGISTER_THREADS
+  __gthread_objc_thread_remove ();
+#endif
 }
 

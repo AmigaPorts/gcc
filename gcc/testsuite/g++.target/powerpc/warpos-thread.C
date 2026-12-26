@@ -27,6 +27,10 @@ destroy (void *ptr)
 int
 main ()
 {
+  const auto root = std::this_thread::get_id ();
+  if (root == std::thread::id ())
+    __builtin_abort ();
+
   std::once_flag flag;
   try
     {
@@ -40,7 +44,10 @@ main ()
     __builtin_abort ();
 
   calls = 0;
-  std::thread worker ([] {
+  std::thread worker ([root] {
+    auto self = std::this_thread::get_id ();
+    if (self == root || self == std::thread::id ())
+      __builtin_abort ();
     if (__gthread_setspecific (key, &calls))
       __builtin_abort ();
   });

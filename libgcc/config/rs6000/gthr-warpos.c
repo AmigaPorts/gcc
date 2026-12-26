@@ -9,6 +9,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/time.h>
@@ -74,6 +75,10 @@ struct threadentry
   struct TaskPPC *process;
   int id;
 
+  /* libobjc can register a task whose lifetime belongs to the caller.  */
+  int external;
+  void *objc_data;
+
   /* Only one joiner may claim the entry.  */
   int joining;
 
@@ -104,7 +109,7 @@ typedef struct
   /* Singlely-linked list of threads */
   threadentry_t *threads;
 
-  int next_thread_id;
+  unsigned int next_thread_id;
 } threadstore_t;
 
 /******************************************************************************/
@@ -543,6 +548,12 @@ static threadentry_t *__gthread_new_threadentry (void)
     return NULL;
 
   ObtainSemaphorePPC (&threadstore->sem);
+  if (threadstore->next_thread_id > INT_MAX)
+    {
+      ReleaseSemaphorePPC (&threadstore->sem);
+      FreeVecPPC (thr);
+      return NULL;
+    }
   thr_id = threadstore->next_thread_id++;
   ReleaseSemaphorePPC (&threadstore->sem);
 
@@ -561,6 +572,8 @@ static void init_threadstore (void)
   if (!(threadstore = (threadstore_t *)AllocVecPPC (sizeof(*threadstore), MEMF_CLEAR, 0L)))
     return;
   InitSemaphorePPC (&threadstore->sem);
+  /* A default-constructed std::thread::id has native handle zero.  */
+  threadstore->next_thread_id = 1;
 
   /* Create thread structure for this thread (aka root thread) */
   if (!(thr = __gthread_new_threadentry ()))
@@ -735,7 +748,7 @@ __gthread_join (__gthread_t thread, void **value_ptr)
 
   ObtainSemaphorePPC (&threadstore->sem);
   threadentry_t *thr = find_threadentry_by_id (thread);
-  if (!thr || thr->detached || thr->joining)
+  if (!thr || thr->external || thr->detached || thr->joining)
     {
       int error = thr ? EINVAL : ESRCH;
       ReleaseSemaphorePPC (&threadstore->sem);
@@ -771,7 +784,7 @@ __gthread_detach (__gthread_t thread)
 
   ObtainSemaphorePPC (&threadstore->sem);
   threadentry_t *thr = find_threadentry_by_id (thread);
-  if (!thr || thr->detached || thr->joining)
+  if (!thr || thr->external || thr->detached || thr->joining)
     {
       int error = thr ? EINVAL : ESRCH;
       ReleaseSemaphorePPC (&threadstore->sem);
@@ -811,6 +824,63 @@ __gthread_self (void)
 {
   threadentry_t *thr = current_threadentry ();
   return thr ? thr->id : -1;
+}
+
+/* A gthread-created task already has an entry.  Register other tasks
+   before libobjc tries to acquire its runtime mutex.  The caller owns
+   the task and must unregister it before WarpOS recycles its address.  */
+int
+__gthread_objc_thread_add (void)
+{
+  if (current_threadentry ())
+    return 0;
+  if (!threadstore)
+    return -1;
+
+  threadentry_t *thr = __gthread_new_threadentry ();
+  if (!thr)
+    return -1;
+  thr->process = FindTaskPPC (NULL);
+  thr->external = 1;
+  ObtainSemaphorePPC (&threadstore->sem);
+  thr->next = threadstore->threads;
+  threadstore->threads = thr;
+  ReleaseSemaphorePPC (&threadstore->sem);
+  return 0;
+}
+
+void
+__gthread_objc_thread_remove (void)
+{
+  threadentry_t *thr = current_threadentry ();
+  if (thr)
+    {
+      thr->objc_data = NULL;
+      if (thr->external)
+	{
+	  ObtainSemaphorePPC (&threadstore->sem);
+	  remove_threadentry (thr);
+	  ReleaseSemaphorePPC (&threadstore->sem);
+	}
+    }
+}
+
+/* Only the current task accesses its own libobjc slot.  */
+int
+__gthread_objc_thread_set_data (void *value)
+{
+  threadentry_t *thr = current_threadentry ();
+  if (!thr)
+    return -1;
+  thr->objc_data = value;
+  return 0;
+}
+
+void *
+__gthread_objc_thread_get_data (void)
+{
+  threadentry_t *thr = current_threadentry ();
+  return thr ? thr->objc_data : NULL;
 }
 
 int

@@ -71,183 +71,6 @@ extern "C"
 {
 #endif
 
-#ifdef _LIBOBJC
-
-#ifndef UNUSED
-#define UNUSED __attribute__((__unused__))
-#define UNUSED_DEFINED
-#endif
-
-/* Thread local storage for a single thread */
-static void *thread_local_storage = NULL;
-
-/* Backend initialization functions */
-
-/* Initialize the threads subsystem.  */
-static inline int
-__gthread_objc_init_thread_system (void)
-{
-  /* No thread support available */
-  return -1;
-}
-
-/* Close the threads subsystem.  */
-static inline int
-__gthread_objc_close_thread_system (void)
-{
-  /* No thread support available */
-  return -1;
-}
-
-/* Backend thread functions */
-
-/* Create a new thread of execution.  */
-static inline objc_thread_t
-__gthread_objc_thread_detach (void (* func)(void *), void * arg UNUSED)
-{
-  /* No thread support available */
-  return NULL;
-}
-
-/* Set the current thread's priority.  */
-static inline int
-__gthread_objc_thread_set_priority (int priority UNUSED)
-{
-  /* No thread support available */
-  return -1;
-}
-
-/* Return the current thread's priority.  */
-static inline int
-__gthread_objc_thread_get_priority (void)
-{
-  return OBJC_THREAD_INTERACTIVE_PRIORITY;
-}
-
-/* Yield our process time to another thread.  */
-static inline void
-__gthread_objc_thread_yield (void)
-{
-  return;
-}
-
-/* Terminate the current thread.  */
-static inline int
-__gthread_objc_thread_exit (void)
-{
-  /* No thread support available */
-  /* Should we really exit the program */
-  /* exit (&__objc_thread_exit_status); */
-  return -1;
-}
-
-/* Returns an integer value which uniquely describes a thread.  */
-static inline objc_thread_t
-__gthread_objc_thread_id (void)
-{
-  /* No thread support, use 1.  */
-  return (objc_thread_t) 1;
-}
-
-/* Sets the thread's local storage pointer.  */
-static inline int
-__gthread_objc_thread_set_data (void *value)
-{
-  thread_local_storage = value;
-  return 0;
-}
-
-/* Returns the thread's local storage pointer.  */
-static inline void *
-__gthread_objc_thread_get_data (void)
-{
-  return thread_local_storage;
-}
-
-/* Backend mutex functions */
-
-/* Allocate a mutex.  */
-static inline int
-__gthread_objc_mutex_allocate (objc_mutex_t mutex UNUSED)
-{
-  return 0;
-}
-
-/* Deallocate a mutex.  */
-static inline int
-__gthread_objc_mutex_deallocate (objc_mutex_t mutex UNUSED)
-{
-  return 0;
-}
-
-/* Grab a lock on a mutex.  */
-static inline int
-__gthread_objc_mutex_lock (objc_mutex_t mutex UNUSED)
-{
-  /* There can only be one thread, so we always get the lock */
-  return 0;
-}
-
-/* Try to grab a lock on a mutex.  */
-static inline int
-__gthread_objc_mutex_trylock (objc_mutex_t mutex UNUSED)
-{
-  /* There can only be one thread, so we always get the lock */
-  return 0;
-}
-
-/* Unlock the mutex */
-static inline int
-__gthread_objc_mutex_unlock (objc_mutex_t mutex UNUSED)
-{
-  return 0;
-}
-
-/* Backend condition mutex functions */
-
-/* Allocate a condition.  */
-static inline int
-__gthread_objc_condition_allocate (objc_condition_t condition UNUSED)
-{
-  return 0;
-}
-
-/* Deallocate a condition.  */
-static inline int
-__gthread_objc_condition_deallocate (objc_condition_t condition UNUSED)
-{
-  return 0;
-}
-
-/* Wait on the condition */
-static inline int
-__gthread_objc_condition_wait (objc_condition_t condition UNUSED,
-			       objc_mutex_t mutex UNUSED)
-{
-  return 0;
-}
-
-/* Wake up all threads waiting on this condition.  */
-static inline int
-__gthread_objc_condition_broadcast (objc_condition_t condition UNUSED)
-{
-  return 0;
-}
-
-/* Wake up one thread waiting on this condition.  */
-static inline int
-__gthread_objc_condition_signal (objc_condition_t condition UNUSED)
-{
-  return 0;
-}
-
-#ifdef UNUSED_DEFINED
-#undef UNUSED
-#undef UNUSED_DEFINED
-#endif
-
-#else /* _LIBOBJC */
-
 int
 __gthread_active_p (void);
 
@@ -348,6 +171,149 @@ __gthread_mutex_timedlock (__gthread_mutex_t *m, const __gthread_time_t *abs_tim
 int
 __gthread_recursive_mutex_timedlock (__gthread_recursive_mutex_t *m,
 				    const __gthread_time_t *abs_time);
+
+/* Externally managed WarpOS tasks can enter and leave libobjc without
+   having been created by __gthread_create.  */
+int __gthread_objc_thread_add (void);
+void __gthread_objc_thread_remove (void);
+int __gthread_objc_thread_set_data (void *);
+void *__gthread_objc_thread_get_data (void);
+
+#ifdef _LIBOBJC
+
+#define __GTHREAD_OBJC_REGISTER_THREADS 1
+#define __GTHREAD_OBJC_NO_EXIT 1
+
+static inline int
+__gthread_objc_init_thread_system (void)
+{
+  if (__gthread_self () <= 0)
+    _objc_abort ("Cannot initialize the WarpOS thread store.\n");
+  return 0;
+}
+
+static inline int
+__gthread_objc_close_thread_system (void)
+{
+  return 0;
+}
+
+/* libobjc's detach trampoline requires a non-returning thread exit.
+   WarpOS tasks must return through their owner's cleanup path instead.
+   Support callers that manage task lifetime with objc_thread_add/remove.  */
+static inline objc_thread_t
+__gthread_objc_thread_detach (void (*func) (void *) __attribute__ ((__unused__)),
+			      void *arg __attribute__ ((__unused__)))
+{
+  return NULL;
+}
+
+static inline int
+__gthread_objc_thread_set_priority (int priority __attribute__ ((__unused__)))
+{
+  return -1;
+}
+
+static inline int
+__gthread_objc_thread_get_priority (void)
+{
+  return OBJC_THREAD_INTERACTIVE_PRIORITY;
+}
+
+static inline void
+__gthread_objc_thread_yield (void)
+{
+  __gthread_yield ();
+}
+
+static inline objc_thread_t
+__gthread_objc_thread_id (void)
+{
+  __gthread_t thread = __gthread_self ();
+  if (thread <= 0)
+    _objc_abort ("Unregistered WarpOS task called libobjc.\n");
+  return (objc_thread_t) (long) thread;
+}
+
+static inline int
+__gthread_objc_mutex_allocate (objc_mutex_t mutex)
+{
+  mutex->backend = objc_malloc (sizeof (__gthread_mutex_t));
+  if (__gthread_mutex_init (mutex->backend))
+    {
+      objc_free (mutex->backend);
+      return -1;
+    }
+  return 0;
+}
+
+static inline int
+__gthread_objc_mutex_deallocate (objc_mutex_t mutex)
+{
+  /* objc_mutex_deallocate locks the mutex before calling us.  */
+  if (__gthread_mutex_unlock (mutex->backend)
+      || __gthread_mutex_destroy (mutex->backend))
+    return -1;
+  objc_free (mutex->backend);
+  return 0;
+}
+
+static inline int
+__gthread_objc_mutex_lock (objc_mutex_t mutex)
+{
+  return __gthread_mutex_lock (mutex->backend) ? -1 : 0;
+}
+
+static inline int
+__gthread_objc_mutex_trylock (objc_mutex_t mutex)
+{
+  return __gthread_mutex_trylock (mutex->backend) ? -1 : 0;
+}
+
+static inline int
+__gthread_objc_mutex_unlock (objc_mutex_t mutex)
+{
+  return __gthread_mutex_unlock (mutex->backend) ? -1 : 0;
+}
+
+static inline int
+__gthread_objc_condition_allocate (objc_condition_t condition)
+{
+  condition->backend = objc_malloc (sizeof (__gthread_cond_t));
+  if (__gthread_cond_init (condition->backend))
+    {
+      objc_free (condition->backend);
+      return -1;
+    }
+  return 0;
+}
+
+static inline int
+__gthread_objc_condition_deallocate (objc_condition_t condition)
+{
+  if (__gthread_cond_destroy (condition->backend))
+    return -1;
+  objc_free (condition->backend);
+  return 0;
+}
+
+static inline int
+__gthread_objc_condition_wait (objc_condition_t condition, objc_mutex_t mutex)
+{
+  return __gthread_cond_wait (condition->backend, mutex->backend) ? -1 : 0;
+}
+
+static inline int
+__gthread_objc_condition_broadcast (objc_condition_t condition)
+{
+  return __gthread_cond_broadcast (condition->backend) ? -1 : 0;
+}
+
+static inline int
+__gthread_objc_condition_signal (objc_condition_t condition)
+{
+  return __gthread_cond_signal (condition->backend) ? -1 : 0;
+}
 
 #endif /* _LIBOBJC */
 
