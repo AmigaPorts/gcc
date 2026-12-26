@@ -1,0 +1,29 @@
+; WarpOS-specific driver and target options.
+
+mclib=
+Target RejectNegative Joined Var(warpos_mclib_name)
+Select C library to use
+
+mbaserel32
+Target RejectNegative Mask(BASEREL)
+Generate 32-bit base-relative data accesses.
+
+mresident32
+Target Var(TARGET_RESIDENT)
+Generate reentrant executable
+
+noixemul
+Target RejectNegative Alias(mclib=, libnix)
+
+faltivec
+Driver
+
+fvec
+Driver
+
+Waltivec-long-deprecated
+Driver Alias(mwarn-altivec-long)
+
+woslibs
+Driver
+Link the WarpOS multimedia libraries.

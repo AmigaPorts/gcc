@@ -3169,6 +3169,15 @@ powerpc-*-eabi*)
 	tmake_file="rs6000/t-fprules rs6000/t-ppcgas rs6000/t-ppccomm"
 	use_gcc_stdint=wrap
 	;;
+powerpc-*-warpos*)
+	tm_file="${tm_file} elfos.h rs6000/sysv4.h rs6000/warpos.h rs6000/warpos-stdint.h"
+	tm_p_file="${tm_p_file} rs6000/drel-protos.h"
+	extra_options="${extra_options} rs6000/sysv4.opt rs6000/warpos.opt"
+	extra_parts=""
+	tmake_file="${tmake_file} rs6000/t-fprules rs6000/t-ppccomm rs6000/t-warpos"
+	extra_objs="${extra_objs} drel.o"
+	use_gcc_tgmath=yes
+	;;
 powerpc-*-rtems*)
 	tm_file="rs6000/biarch64.h ${tm_file} elfos.h gnu-user.h freebsd-spec.h newlib-stdint.h rs6000/sysv4.h rs6000/rtems.h rtems.h"
 	extra_options="${extra_options} rs6000/sysv4.opt rs6000/linux64.opt"

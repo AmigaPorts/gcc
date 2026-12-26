@@ -45,6 +45,7 @@ case $1 in
     vxworks)	thread_header=config/gthr-vxworks.h ;;
     win32)	thread_header=config/i386/gthr-win32.h ;;
     mcf)	thread_header=config/i386/gthr-mcf.h ;;
+    warpos)	thread_header=config/rs6000/gthr-warpos.h ;;
     *)
         AC_MSG_ERROR([No known header for threading model '$1'.])
         ;;

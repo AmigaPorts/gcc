@@ -1,0 +1,5 @@
+# Use the SDK headers in the target sysroot.
+drel.o: $(srcdir)/config/rs6000/drel.cc $(srcdir)/config/rs6000/drel-protos.h $(CONFIG_H)
+	$(COMPILE) $<
+
+NATIVE_SYSTEM_HEADER_DIR = /ppc-warpos/newlib/include
