@@ -93,15 +93,19 @@
     }                                                                 \
   while (0)
 
-/* Use the compiler's own headers before the SDK, which ships an older
-   set of Objective-C headers.  Only the SDK directories follow --sysroot.
-   Let the preprocessor handle -nostdinc and -nostdinc++ normally.  */
+/* Match cppdefault.cc for the compiler's C++ and private headers.
+   Only the platform headers below GCC_INCLUDE_DIR come from the SDK.  */
 #undef INCLUDE_DEFAULTS
 #define INCLUDE_DEFAULTS                                              \
   {                                                                   \
+    { GPLUSPLUS_INCLUDE_DIR, "G++", 1, 1,                             \
+      GPLUSPLUS_INCLUDE_DIR_ADD_SYSROOT, 0 },                         \
+    { GPLUSPLUS_TOOL_INCLUDE_DIR, "G++", 1, 1,                        \
+      GPLUSPLUS_INCLUDE_DIR_ADD_SYSROOT, 1 },                         \
+    { GPLUSPLUS_BACKWARD_INCLUDE_DIR, "G++", 1, 1,                    \
+      GPLUSPLUS_INCLUDE_DIR_ADD_SYSROOT, 0 },                         \
     { GCC_INCLUDE_DIR, "GCC", 0, 0, 0, 0 },                           \
     { "/ppc-warpos/newlib/include", 0, 0, 1, 1, 0 },                   \
-    { "/ppc-warpos/newlib/include/c++", 0, 1, 1, 1, 0 },               \
     { "/ppc-warpos/os-includeppc", 0, 0, 1, 1, 0 },                    \
     { "/ppc-warpos/include", 0, 0, 1, 1, 0 },                          \
     { "/ppc-warpos/include/sdl", 0, 0, 1, 1, 0 },                      \
