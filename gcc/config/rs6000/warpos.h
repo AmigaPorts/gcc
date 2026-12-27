@@ -1,4 +1,6 @@
-/* PowerPC WarpOS target definitions for the SDK Newlib ABI.  */
+/* PowerPC WarpOS target definitions for the SDK Newlib ABI.
+   Based on the GCC 9 WarpOS port by Dennis van der Boon (Hedeon).
+   https://github.com/DvdBoon/ppc-warpos-gcc  */
 
 #define TARGET_WARPOS 1
 
