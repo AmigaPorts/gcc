@@ -1,5 +1,5 @@
-MULTILIB_OPTIONS      = mbaserel32 mclib=libnix
-MULTILIB_DIRNAMES     = libb32 libnix
+MULTILIB_OPTIONS      = mbaserel32 mclib=libnix/mclib=newlib
+MULTILIB_DIRNAMES     = libb32 libnix newlib
 MULTILIB_MATCHES      = mbaserel32=mresident32
 MULTILIB_EXTRA_OPTS   = mstrict-align
 

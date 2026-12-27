@@ -191,7 +191,7 @@ do {                                                                   \
 #define ENDFILE_LIBNIX_SPEC   "crtend.o%s ecrtn.o%s"
 
 /* ... newlib */
-#define CPP_NEWLIB_SPEC       "-isystem %R/include-newlib -isystem %R/includenl -isystem %R/usr/include-newlib"
+#define CPP_NEWLIB_SPEC       "-idirafter %R/include-newlib -idirafter %R/includenl -idirafter %R/usr/include-newlib"
 #define LINK_NEWLIB_SPEC      "--flavor=newlib"
 #define STARTFILE_NEWLIB_SPEC "%{mbaserel32:%{!mresident32:newlib/lcrt0i.o%s}} %{mresident32:newlib/scrt0i.o%s} %{!mresident32:%{!mbaserel32:newlib/crt0i.o%s}} ecrti.o%s crtbegin.o%s"
 #define ENDFILE_NEWLIB_SPEC   "crtend.o%s ecrtn.o%s"
