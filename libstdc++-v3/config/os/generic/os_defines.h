@@ -42,8 +42,10 @@
 // Disable the libstdc++ weak reference logic completely for MorphOS because
 // it is broken.
 #define _GLIBCXX_USE_WEAK_REF 0
-// Make use of __cxa_thread_atexit_impl
+// ixemul and libnix supply this hook.  Newlib uses gthread keys.
+#if !defined (__newlib__)
 #define _GLIBCXX_HAVE___CXA_THREAD_ATEXIT_IMPL 1
+#endif
 #endif
 
 #endif
