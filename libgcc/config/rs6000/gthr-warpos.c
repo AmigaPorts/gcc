@@ -3,6 +3,10 @@
  * over the pthreads one is that no pthreads.library is needed.
  *
  * (c) 2018 by Sebastian Bauer
+ *
+ * Dennis van der Boon (Hedeon, https://github.com/DvdBoon) adapted the
+ * MorphOS gthread implementation for WarpOS.
+ * https://github.com/DvdBoon/ppc-warpos-gcc
  */
 
 #include "gthr-warpos.h"
