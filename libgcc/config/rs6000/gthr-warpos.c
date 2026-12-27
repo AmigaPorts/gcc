@@ -868,7 +868,13 @@ __gthread_self (void)
 
 /* A gthread-created task already has an entry.  Register other tasks
    before libobjc tries to acquire its runtime mutex.  The caller owns
-   the task and must unregister it before WarpOS recycles its address.  */
+   the task and must unregister it before WarpOS recycles its address.
+
+   FIXME: Only tasks started by __gthread_create call destroy_thread_keys
+   on exit.  Other tasks leave their key values and emulated TLS behind,
+   even after objc_thread_remove.  A new task at the same address can
+   inherit those values.  Use gthread or std::thread for tasks that
+   need TLS.  */
 int
 __gthread_objc_thread_add (void)
 {
