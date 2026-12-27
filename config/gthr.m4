@@ -46,6 +46,7 @@ case $1 in
     win32)	thread_header=config/i386/gthr-win32.h ;;
     morphos)	thread_header=config/rs6000/gthr-morphos.h ;;
     mcf)	thread_header=config/i386/gthr-mcf.h ;;
+    warpos)	thread_header=config/rs6000/gthr-warpos.h ;;
     *)
         AC_MSG_ERROR([No known header for threading model '$1'.])
         ;;

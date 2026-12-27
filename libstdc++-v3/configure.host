@@ -250,6 +250,10 @@ case "${host_os}" in
         ;;
     esac
   ;;
+  warpos*)
+    # Use the cross configuration for the SDK's Newlib runtime.
+    with_newlib=yes
+    ;;
   bsd*)
     # Plain BSD attempts to share FreeBSD files.
     os_include_dir="os/bsd/freebsd"

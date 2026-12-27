@@ -1,0 +1,2 @@
+# Use the SDK headers in the target sysroot.
+NATIVE_SYSTEM_HEADER_DIR = /ppc-warpos/newlib/include
