@@ -69,7 +69,7 @@ static struct taskmsg *GetThreadInternal(struct Task *task)
 	return msg;
 }
 
-#ifndef __ixemul
+#if !defined (__ixemul) && !defined (__newlib__)
 extern void __tls_call_destructors(int call_local);
 #endif
 
@@ -116,6 +116,11 @@ static void entryfunc(struct taskmsg *msg)
 	ix_user_cleanup(mu);
 
 	CloseLibrary(ixbase);
+#elif defined (__newlib__)
+	/* Newlib uses libstdc++'s gthread keys for thread_local objects.
+	   Run the Exec key destructors before signalling thread completion.  */
+	if (LIB_MINVER((struct Library *) EXEC_BASE_NAME, 51, 46))
+		TLSCallDestructors(&self->pr_Task);
 #else
 	__tls_call_destructors(TRUE);
 #endif
