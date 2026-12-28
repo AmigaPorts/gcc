@@ -106,7 +106,10 @@ FUNC_START(__trampoline_setup)
         blrl
 #else
 
-#if (defined __PIC__ || defined __pic__) && defined HAVE_AS_REL16
+/* WarpOS links abort directly.  Its Hunk linker cannot resolve the
+   R_PPC_REL16_HA/LO relocations used to set up the PLT's GOT base.  */
+#if (defined __PIC__ || defined __pic__) && defined HAVE_AS_REL16 \
+    && !defined __warpos__
 	bcl	20,31,1f
 1:	mflr	r30
 	addis	r30,r30,_GLOBAL_OFFSET_TABLE_-1b@ha
