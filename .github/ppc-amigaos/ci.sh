@@ -90,12 +90,13 @@ step_bootstrap() {
 # clib2's libraries for SPE (-mcpu=8548, the A1222), which gcc's specs
 # take from a subdirectory spe of clib2's library directory, and its
 # clib2/spe multilib links with.  The large data ones only, as the
-# soft-float variant of clib2's makefile.
+# thread-safe large data variants of clib2's makefile.
 CLIB2_SPE_TARGETS="crt0.o crtbegin.o crtend.o libc.a libunix.a libm.a
   libnet.a libdebug.a libamiga.a libprofile.a"
 
 step_clibs() {
   local f
+  local -a spe_targets=()
 
   # The SPE builds use the same source again, in trees of their own: the
   # clib2 makefile has no variant for it, and clib4's build edits files of
@@ -106,23 +107,33 @@ step_clibs() {
   make -C clib2/library -f GNUmakefile.os4 -j "$JOBS" \
     CC="$XGCC -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration" \
     AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib"
+  for f in $CLIB2_SPE_TARGETS; do
+    spe_targets+=("lib/$f" "lib.threadsafe/$f")
+  done
   make -C clib2-spe/library -f GNUmakefile.os4 -j "$JOBS" \
     CC="$XGCC -mcpu=8548" AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib" \
-    $(for f in $CLIB2_SPE_TARGETS; do echo "lib/$f"; done)
+    "${spe_targets[@]}"
   mkdir -p "$SDK_DIR/clib2"
   cp -Rp clib2/library/include clib2/library/lib "$SDK_DIR/clib2/"
-  mkdir -p "$SDK_DIR/clib2/lib/spe"
+  mkdir -p "$SDK_DIR/clib2/lib/spe" "$SDK_DIR/clib2/lib.threadsafe/spe"
   for f in $CLIB2_SPE_TARGETS; do
     cp -p "clib2-spe/library/lib/$f" "$SDK_DIR/clib2/lib/spe/"
+    cp -p "clib2-spe/library/lib.threadsafe/$f" \
+      "$SDK_DIR/clib2/lib.threadsafe/spe/"
   done
 
   fetch "$CLIB4_REPO" clib4 "$CLIB4_REF"
-  rm -rf clib4-spe
-  cp -a clib4 clib4-spe
+  fetch "$CLIB4_SPE_REPO" clib4-spe "$CLIB4_SPE_REF"
+  make -C clib4 -f GNUmakefile.os4 gitver \
+    CC="$XGCC" SDK_INCLUDE="$SDK_DIR/include"
+  make -C clib4 -f GNUmakefile.os4 prepare \
+    CC="$XGCC" SDK_INCLUDE="$SDK_DIR/include" \
+    INSTALL_PREFIX="$SDK_DIR/clib4"
   make -C clib4 -f GNUmakefile.os4 -j "$JOBS" \
     CC="$XGCC" AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib" \
     STRIP="$TARGET-strip" INSTALL_PREFIX="$SDK_DIR/clib4" \
-    SDK_INCLUDE="$SDK_DIR/include"
+    SDK_INCLUDE="$SDK_DIR/include" \
+    all-targets all-libs clib4.library.debug clib4.library
   mkdir -p "$SDK_DIR/clib4/include" "$SDK_DIR/clib4/lib"
   make -C clib4 -f GNUmakefile.os4 install INSTALL_PREFIX="$SDK_DIR/clib4"
 
@@ -132,11 +143,16 @@ step_clibs() {
   # copies files to INSTALL_PREFIX as it goes, so that is a scratch
   # directory.  clib4.library itself links with libgcc, which doesn't
   # exist yet, and gcc's build doesn't need it, so it is left out.
+  make -C clib4-spe -f GNUmakefile.os4 gitver \
+    CC="$XGCC" SDK_INCLUDE="$SDK_DIR/include"
+  make -C clib4-spe -f GNUmakefile.os4 prepare \
+    CC="$XGCC" SDK_INCLUDE="$SDK_DIR/include" \
+    INSTALL_PREFIX="$WORK/clib4-spe/install"
   make -C clib4-spe -f GNUmakefile.os4 -j "$JOBS" \
     CC="$XGCC" AR="$TARGET-ar -q" RANLIB="$TARGET-ranlib" \
     STRIP="$TARGET-strip" SDK_INCLUDE="$SDK_DIR/include" \
     SPE=yes INSTALL_PREFIX="$WORK/clib4-spe/install" \
-    gitver prepare all-targets all-libs
+    all-targets all-libs
   mkdir -p "$SDK_DIR/clib4/lib/spe"
   cp -p clib4-spe/build/lib/soft-float/*.[ao] \
     clib4-spe/build/lib/soft-float/*.so "$SDK_DIR/clib4/lib/spe/"
@@ -154,19 +170,35 @@ step_gcc() {
 # run one only link it.
 step_test() {
   local boards='ppc-amigaos/\{-mcrt=newlib,-mcrt=clib2,-mcrt=clib4\}'
-  local sums="gcc-build/gcc/testsuite/gcc/gcc.sum gcc-build/gcc/testsuite/g++/g++.sum"
+  local -a sums=(gcc-build/gcc/testsuite/gcc/gcc.sum
+                 gcc-build/gcc/testsuite/g++/g++.sum)
   local sum
   export DEJAGNU="$CI_DIR/dejagnu-site.exp"
+  # Check the three SPE startup and library paths with the installed
+  # driver.  GCC's own libgcc multilib build links shared libraries,
+  # but does not link a program with each selected C runtime.
+  local crt map
+  for crt in clib2 clib2-ts clib4; do
+    map="$WORK/spe-$crt.map"
+    printf 'int main(void) { return 0; }\n' |
+      "$PREFIX/bin/$TARGET-gcc" -mcpu=8548 "-mcrt=$crt" \
+        -Wl,-Map,"$map" -x c - -o "$WORK/spe-$crt"
+    case "$crt" in
+      clib2) grep -Fq "$SDK_DIR/clib2/lib/spe/crt0.o" "$map" ;;
+      clib2-ts) grep -Fq "$SDK_DIR/clib2/lib.threadsafe/spe/crt0.o" "$map" ;;
+      clib4) grep -Fq "$SDK_DIR/clib4/lib/spe/crt0.o" "$map" ;;
+    esac
+  done
   make -C gcc-build check-gcc-c \
     RUNTESTFLAGS="--target_board=$boards gcc.target/powerpc/amigaos/amigaos.exp"
   make -C gcc-build check-gcc-c++ \
     RUNTESTFLAGS="--target_board=$boards g++.target/powerpc/amigaos/amigaos.exp"
   # make check succeeds whatever the results, so look at them.
-  for sum in $sums; do
+  for sum in "${sums[@]}"; do
     grep -E '^([[:space:]]+=== .* Summary|# of )' "$sum"
     grep -q '^# of expected passes' "$sum"
   done
-  if grep -E '^(FAIL|XPASS|UNRESOLVED|ERROR):' $sums; then
+  if grep -E '^(FAIL|XPASS|UNRESOLVED|ERROR):' "${sums[@]}"; then
     return 1
   fi
 }
