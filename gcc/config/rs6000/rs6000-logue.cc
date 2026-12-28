@@ -2864,6 +2864,11 @@ rs6000_get_separate_components (void)
   /* Optimize LR save and restore if we can.  This is component 0.  Any
      out-of-line register save/restore routines need LR.  */
   if (info->lr_save_p
+#ifdef TARGET_AMIGAOS4
+      /* The prologue emits a call to __baserel_get_addr outside the RTL
+	 stream.  Keep the LR save ahead of that call even in leaf functions.  */
+      && !info->baserel_save_p
+#endif
       && !(flag_pic && (DEFAULT_ABI == ABI_V4 || DEFAULT_ABI == ABI_DARWIN))
       && (info->savres_strategy & SAVE_INLINE_GPRS)
       && (info->savres_strategy & REST_INLINE_GPRS)
