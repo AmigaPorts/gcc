@@ -991,9 +991,12 @@ __gthread_objc_thread_get_data (void)
 int
 __gthread_yield (void)
 {
-  struct TaskPPC* thisTask = FindTaskPPC(NULL);
-  SetTaskPriPPC(thisTask, thisTask->tp_Task.tc_Node.ln_Pri); //reschedule
-
+  /* WarpOS has no call that only gives up the processor.  SetTaskPriPPC on
+     the running task makes the scheduler look again, but a ready task of
+     the same priority still waits until the time slice is used up, unless
+     it is atomic.  A loop around that keeps the processor busy, so sleep
+     for 1 ms.  */
+  WaitTime (0, 1000);
   return 0;
 }
 /******************************************************************************/
