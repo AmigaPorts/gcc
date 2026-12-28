@@ -454,6 +454,33 @@ __gthread_setspecific (__gthread_key_t __key, const void *__v)
 
 /******************************************************************************/
 
+/* Make sure that a mutex has its semaphore before it is locked.
+
+   libstdc++ has static mutexes with a destructor, such as the one of the
+   global locale.  Static objects that are destructed later can still use
+   them, so locking a destroyed mutex has to work: make its semaphore again.
+   This also gives a second chance to a mutex that got no memory when it was
+   made.  Return zero if there is no memory.  */
+static int
+mutex_ready (__internal_gthread_mutex_t *mx)
+{
+  static int busy;
+
+  if (__atomic_load_n (&mx->u.i.state, __ATOMIC_ACQUIRE) != SEM_NONE)
+    return 1;
+
+  while (__atomic_exchange_n (&busy, 1, __ATOMIC_ACQUIRE))
+    __gthread_yield ();
+  int state = mx->u.i.state;
+  if (state == SEM_NONE)
+    {
+      state = init_semaphore (&mx->u.i.sem);
+      __atomic_store_n (&mx->u.i.state, state, __ATOMIC_RELEASE);
+    }
+  __atomic_store_n (&busy, 0, __ATOMIC_RELEASE);
+  return state != SEM_NONE;
+}
+
 int
 __gthread_mutex_destroy (__gthread_mutex_t *__mutex)
 {
@@ -486,7 +513,7 @@ __gthread_mutex_lock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (mx->u.i.state == SEM_NONE)
+  if (!mutex_ready (mx))
     return ENOMEM;
   ObtainSemaphorePPC (&mx->u.i.sem);
   if (!mx->u.i.recursive && mx->u.i.acquired)
@@ -504,7 +531,7 @@ __gthread_mutex_trylock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (mx->u.i.state == SEM_NONE)
+  if (!mutex_ready (mx))
     return ENOMEM;
   if (AttemptSemaphorePPC (&mx->u.i.sem))
     {
@@ -623,7 +650,7 @@ __gthread_mutex_timedlock (__gthread_mutex_t *__mutex,
 
   if (__mutex == NULL || abs_timeout == NULL)
     return EINVAL;
-  if (mx->u.i.state == SEM_NONE)
+  if (!mutex_ready (mx))
     return ENOMEM;
 
   for (;;)
