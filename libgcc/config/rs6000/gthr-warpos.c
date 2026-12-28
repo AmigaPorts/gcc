@@ -792,16 +792,21 @@ __gthread_join (__gthread_t thread, void **value_ptr)
 
   ObtainSemaphorePPC (&threadstore->sem);
   threadentry_t *thr = find_threadentry_by_id (thread);
-  if (!thr || thr->external || thr->detached || thr->joining)
+  int error = 0;
+  if (!thr)
+    error = ESRCH;
+  else if (thr->external || thr->detached)
+    error = EINVAL;
+  /* A worker can try to join itself after its parent has claimed it.  */
+  else if (thr->process == FindTaskPPC (NULL))
+    error = EDEADLK;
+  else if (thr->joining)
+    error = EINVAL;
+
+  if (error)
     {
-      int error = thr ? EINVAL : ESRCH;
       ReleaseSemaphorePPC (&threadstore->sem);
       return error;
-    }
-  if (thr->process == FindTaskPPC (NULL))
-    {
-      ReleaseSemaphorePPC (&threadstore->sem);
-      return EDEADLK;
     }
 
   /* Claim the entry before dropping the lock while the worker runs.  */

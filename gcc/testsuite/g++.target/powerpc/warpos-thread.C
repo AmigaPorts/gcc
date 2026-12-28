@@ -62,6 +62,10 @@ main ()
     auto self = std::this_thread::get_id ();
     if (self == root || self == std::thread::id ())
       __builtin_abort ();
+    /* A self-join must report deadlock even if main is already waiting
+       in worker.join ().  */
+    if (__gthread_join (__gthread_self (), nullptr) != EDEADLK)
+      __builtin_abort ();
     if (__gthread_setspecific (key, &calls))
       __builtin_abort ();
   });
