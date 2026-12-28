@@ -688,7 +688,8 @@ static int __gthread_entry(STRPTR args UNUSED, int32 length UNUSED, APTR execbas
 
   __gthread_close_timer (thr);
 
-  thr->finished = 1;
+  /* Publish the result after the thread-specific destructors ran.  */
+  __atomic_store_n (&thr->finished, 1, __ATOMIC_RELEASE);
   return 0;
 }
 
@@ -771,11 +772,23 @@ __gthread_join (__gthread_t thread, void **value_ptr)
   /* Initialize libs */
   __gthread_once (&libs_once, init_libs);
 
-  if (!(thr = find_threadentry_by_id (thread)))
+  if (!threadstore)
     return ESRCH;
 
+  iexec->ObtainSemaphoreShared (&threadstore->sem);
+  thr = find_threadentry_by_id (thread);
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  if (!thr)
+    return ESRCH;
+
+  /* A live task cannot wait for itself.  The address of a finished
+     process can already belong to a different task.  */
+  if (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE)
+      && thr->process == (struct Process *) iexec->FindTask (NULL))
+    return EDEADLK;
+
   /* FIXME: This is very ugly, use SIGF_SINGLE */
-  while (!thr->finished)
+  while (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
     idos->Delay (1);
 
   if (value_ptr)
