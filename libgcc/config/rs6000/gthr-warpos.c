@@ -48,7 +48,7 @@ typedef struct
     {
       struct SignalSemaphorePPC sem;
       uint8_t recursive;
-      uint8_t initialized;
+      uint8_t state;
       unsigned int acquired;
     } i;
   } u;
@@ -194,6 +194,7 @@ __gthread_once (__gthread_once_t *once, void (*func) (void))
    for others comes from a pool of the task that was there before the first
    thread.  Any task can use a pool, WarpOS does the locking.  */
 static APTR shared_pool;
+static struct TaskPPC *shared_owner;
 static __gthread_once_t shared_once = __GTHREAD_ONCE_INIT;
 
 static void
@@ -203,6 +204,7 @@ init_shared (void)
      shell is closed.  A puddle stays as long as one block in it is used, and
      WarpOS 16.1 keeps even an empty one until the task ends.  So keep them
      small.  */
+  shared_owner = FindTaskPPC (NULL);
   shared_pool = CreatePoolPPC (MEMF_PUBLIC, 0x1000, 0x800);
 }
 
@@ -219,6 +221,61 @@ static void
 free_shared (void *mem, ULONG size)
 {
   FreePooledPPC (shared_pool, mem, size);
+}
+
+/******************************************************************************/
+
+/* What to free with the semaphore of a mutex.  */
+enum
+{
+  SEM_NONE,	/* Not initialized.  */
+  SEM_WARPOS,	/* The block of InitSemaphorePPC.  */
+  SEM_SHARED	/* Our own block.  */
+};
+
+/* A semaphore needs a block of 32 bytes that is aligned to 32.  The word
+   before it points to the start of the allocation.  */
+#define SEM_BLOCK 32
+#define SEM_BLOCK_ALLOC (SEM_BLOCK + SEM_BLOCK - 1 + sizeof (APTR))
+
+/* InitSemaphorePPC of WarpOS 16.1 takes the block with AllocVecPPC, so it is
+   gone when the calling thread ends.  A mutex can be used longer than that.
+   So for a thread do the work of InitSemaphorePPC here, with a shared block.
+   Return what to free, or SEM_NONE if there is no memory.  */
+static int
+init_semaphore (struct SignalSemaphorePPC *sem)
+{
+  /* WarpOS requires zeroed input.  */
+  memset (sem, 0, sizeof (*sem));
+
+  if (!shared_pool || FindTaskPPC (NULL) == shared_owner)
+    return InitSemaphorePPC (sem) == SSPPC_SUCCESS ? SEM_WARPOS : SEM_NONE;
+
+  char *mem = (char *) alloc_shared (SEM_BLOCK_ALLOC);
+  if (!mem)
+    return SEM_NONE;
+  char *block = (char *) (((ULONG) mem + sizeof (APTR) + SEM_BLOCK - 1)
+			  & -SEM_BLOCK);
+  ((APTR *) block)[-1] = mem;
+
+  struct MinList *queue = &sem->ssppc_SS.ss_WaitQueue;
+  queue->mlh_Head = (struct MinNode *) &queue->mlh_Tail;
+  queue->mlh_TailPred = (struct MinNode *) &queue->mlh_Head;
+  sem->ssppc_SS.ss_QueueCount = -1;
+  sem->ssppc_reserved = block;
+  return SEM_SHARED;
+}
+
+static void
+free_semaphore (struct SignalSemaphorePPC *sem, int state)
+{
+  if (state == SEM_SHARED)
+    {
+      free_shared (((APTR *) sem->ssppc_reserved)[-1], SEM_BLOCK_ALLOC);
+      sem->ssppc_reserved = NULL;
+    }
+  else if (state == SEM_WARPOS)
+    FreeSemaphorePPC (sem);
 }
 
 /******************************************************************************/
@@ -402,12 +459,12 @@ __gthread_mutex_destroy (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *) __mutex;
 
-  if (!mx->u.i.initialized)
+  if (mx->u.i.state == SEM_NONE)
     return EINVAL;
   if (mx->u.i.acquired)
     return EBUSY;
-  FreeSemaphorePPC (&mx->u.i.sem);
-  mx->u.i.initialized = 0;
+  free_semaphore (&mx->u.i.sem, mx->u.i.state);
+  mx->u.i.state = SEM_NONE;
   return 0;
 }
 
@@ -416,14 +473,12 @@ __gthread_mutex_init (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  /* WarpOS requires zeroed input and allocates a private reserve.  The
-     SDK's noexcept std::mutex constructor ignores the return code, so
+  /* The SDK's noexcept std::mutex constructor ignores the return code, so
      keep failed objects away from the semaphore APIs, including free.  */
-  memset (&mx->u.i, 0, sizeof (mx->u.i));
-  if (InitSemaphorePPC (&mx->u.i.sem) != SSPPC_SUCCESS)
-    return ENOMEM;
-  mx->u.i.initialized = 1;
-  return 0;
+  mx->u.i.recursive = 0;
+  mx->u.i.acquired = 0;
+  mx->u.i.state = init_semaphore (&mx->u.i.sem);
+  return mx->u.i.state == SEM_NONE ? ENOMEM : 0;
 }
 
 int
@@ -431,7 +486,7 @@ __gthread_mutex_lock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (!mx->u.i.initialized)
+  if (mx->u.i.state == SEM_NONE)
     return ENOMEM;
   ObtainSemaphorePPC (&mx->u.i.sem);
   if (!mx->u.i.recursive && mx->u.i.acquired)
@@ -449,7 +504,7 @@ __gthread_mutex_trylock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (!mx->u.i.initialized)
+  if (mx->u.i.state == SEM_NONE)
     return ENOMEM;
   if (AttemptSemaphorePPC (&mx->u.i.sem))
     {
@@ -469,7 +524,7 @@ __gthread_mutex_unlock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (!mx->u.i.initialized)
+  if (mx->u.i.state == SEM_NONE)
     return ENOMEM;
   mx->u.i.acquired--;
   ReleaseSemaphorePPC (&mx->u.i.sem);
@@ -568,7 +623,7 @@ __gthread_mutex_timedlock (__gthread_mutex_t *__mutex,
 
   if (__mutex == NULL || abs_timeout == NULL)
     return EINVAL;
-  if (!mx->u.i.initialized)
+  if (mx->u.i.state == SEM_NONE)
     return ENOMEM;
 
   for (;;)
