@@ -1305,6 +1305,29 @@ static const scoped_attribute_specs *const rs6000_attribute_table[] =
 #endif
 
 /* Initialize the GCC target structure.  */
+#ifdef TARGET_AMIGAOS4
+/* A baserel_restore entry point must run its own prologue with the
+   original interface argument in r3.  Inlining omits that prologue,
+   and a split or specialized clone can lose the argument.  */
+static void
+amigaos_insert_attributes (tree decl, tree *attrs)
+{
+  if (TARGET_BASEREL && TREE_CODE (decl) == FUNCTION_DECL
+      && (lookup_attribute ("baserel_restore", *attrs)
+	  || lookup_attribute ("baserel_restore",
+			       TYPE_ATTRIBUTES (TREE_TYPE (decl)))))
+    {
+      if (!lookup_attribute ("noinline", *attrs))
+	*attrs = tree_cons (get_identifier ("noinline"), NULL_TREE, *attrs);
+      if (!lookup_attribute ("noclone", *attrs))
+	*attrs = tree_cons (get_identifier ("noclone"), NULL_TREE, *attrs);
+    }
+}
+
+#undef TARGET_INSERT_ATTRIBUTES
+#define TARGET_INSERT_ATTRIBUTES amigaos_insert_attributes
+#endif
+
 #undef TARGET_ATTRIBUTE_TABLE
 #define TARGET_ATTRIBUTE_TABLE rs6000_attribute_table
 #undef TARGET_SET_DEFAULT_TYPE_ATTRIBUTES
@@ -28119,6 +28142,15 @@ rs6000_set_up_by_prologue (struct hard_reg_set_container *set)
      via PIC_OFFSET_TABLE_REGNUM.  */
   if (TARGET_TOC)
     remove_from_hard_reg_set (&set->set, Pmode, TOC_REGNUM);
+#ifdef TARGET_AMIGAOS4
+  /* __baserel_get_addr uses the incoming interface in r3 to set up r2.
+     Keep shrink wrapping from moving the prologue past either use.  */
+  if (TARGET_BASEREL && rs6000_stack_info ()->baserel_save_p)
+    {
+      add_to_hard_reg_set (&set->set, Pmode, 2);
+      add_to_hard_reg_set (&set->set, Pmode, 3);
+    }
+#endif
 }
 
 

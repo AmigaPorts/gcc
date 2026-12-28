@@ -1297,6 +1297,15 @@ rs6000_function_ok_for_sibcall (tree decl, tree exp)
     return false;
 #endif
 
+#ifdef TARGET_AMIGAOS4
+  /* A sibling call would restore the caller's r2 before the callee
+     has finished using the interface's data segment.  */
+  if (TARGET_BASEREL && current_function_decl
+      && lookup_attribute ("baserel_restore",
+			   TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl))))
+    return false;
+#endif
+
   /* We can't do it if the called function has more vector parameters
      than the current function; there's nowhere to put the VRsave code.  */
   if (TARGET_ALTIVEC_ABI
@@ -2789,6 +2798,14 @@ rs6000_get_separate_components (void)
 {
   rs6000_stack_t *info = rs6000_stack_info ();
 
+#ifdef TARGET_AMIGAOS4
+  /* __baserel_get_addr is emitted at the end of the prologue, outside
+     RTL.  Splitting the saves can drop the LR save for a leaf or move
+     the call past the first use of r2 on a conditional path.  */
+  if (info->baserel_save_p)
+    return NULL;
+#endif
+
   if (WORLD_SAVE_P (info))
     return NULL;
 
@@ -2864,11 +2881,6 @@ rs6000_get_separate_components (void)
   /* Optimize LR save and restore if we can.  This is component 0.  Any
      out-of-line register save/restore routines need LR.  */
   if (info->lr_save_p
-#ifdef TARGET_AMIGAOS4
-      /* The prologue emits a call to __baserel_get_addr outside the RTL
-	 stream.  Keep the LR save ahead of that call even in leaf functions.  */
-      && !info->baserel_save_p
-#endif
       && !(flag_pic && (DEFAULT_ABI == ABI_V4 || DEFAULT_ABI == ABI_DARWIN))
       && (info->savres_strategy & SAVE_INLINE_GPRS)
       && (info->savres_strategy & REST_INLINE_GPRS)
