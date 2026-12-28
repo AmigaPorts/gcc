@@ -225,6 +225,8 @@ struct key
 {
   keyentry_t *first;
   void (*destroy) (void *);
+  /* -1 for a live key, otherwise the next reusable slot.  */
+  int next_free;
 };
 
 typedef struct
@@ -234,7 +236,7 @@ typedef struct
   /* Each key is a single slot */
   struct key *keys;
 
-  /* How many new keys */
+  /* Number of initialized slots, including deleted keys.  */
   int num_key_entries;
 
   /* How many keys are allocated in total */
@@ -243,7 +245,8 @@ typedef struct
   /* Pool from which all key entries are allocated */
   APTR keyentry_pool;
 
-  int num_threads;
+  /* The free list ends at num_key_entries, the next unused slot.  */
+  int first_free;
 } keystore_t;
 
 static keystore_t *keystore;
@@ -279,6 +282,8 @@ static void init_keystore(void)
 
 int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
 {
+  struct key *slot;
+
   /* Initialize libs */
   __gthread_once (&libs_once, init_libs);
 
@@ -289,7 +294,7 @@ int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
     return ENOMEM;
 
   iexec->ObtainSemaphore (&keystore->sem);
-  if (keystore->num_key_entries >= keystore->num_key_entries_allocated)
+  if (keystore->first_free == keystore->num_key_entries_allocated)
     {
       struct key *new_keys;
       int new_num_key_entries_allocated = keystore->num_key_entries_allocated * 2 + 4;
@@ -307,25 +312,56 @@ int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
       keystore->keys = new_keys;
       keystore->num_key_entries_allocated = new_num_key_entries_allocated;
     }
-  keystore->keys[keystore->num_key_entries].first = NULL;
-  keystore->keys[keystore->num_key_entries].destroy = destroy;
 
-  __key->id = keystore->num_key_entries++;
+  __key->id = keystore->first_free;
+  slot = &keystore->keys[__key->id];
+  if (keystore->first_free == keystore->num_key_entries)
+    keystore->first_free = ++keystore->num_key_entries;
+  else
+    keystore->first_free = slot->next_free;
+  slot->next_free = -1;
+  slot->first = NULL;
+  slot->destroy = destroy;
 
   iexec->ReleaseSemaphore (&keystore->sem);
   return 0;
 }
 
+/* Called with the keystore semaphore held.  */
+static int
+key_is_live (__gthread_key_t key)
+{
+  return (key.id < (unsigned int) keystore->num_key_entries
+	  && keystore->keys[key.id].next_free == -1);
+}
+
 int
 __gthread_key_delete (__gthread_key_t __key)
 {
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
+  struct key *slot;
+
+  if (!__atomic_load_n (&keystore, __ATOMIC_ACQUIRE))
+    return EINVAL;
 
   iexec->ObtainSemaphore (&keystore->sem);
+  if (!key_is_live (__key))
+    {
+      iexec->ReleaseSemaphore (&keystore->sem);
+      return EINVAL;
+    }
 
-  /* TODO: Free the occupied storage for each entry */
-  keystore->keys[__key.id].first = NULL;
+  /* Deleting a key frees the associations for every task.  The values
+     belong to the caller and deletion must not run their destructor.  */
+  slot = &keystore->keys[__key.id];
+  while (slot->first)
+    {
+      keyentry_t *entry = slot->first;
+      slot->first = entry->next;
+      iexec->ItemPoolFree (keystore->keyentry_pool, entry);
+    }
+  slot->destroy = NULL;
+  slot->next_free = keystore->first_free;
+  keystore->first_free = __key.id;
 
   iexec->ReleaseSemaphore (&keystore->sem);
   return 0;
@@ -353,17 +389,21 @@ void *
 __gthread_getspecific (__gthread_key_t __key)
 {
   struct Task *this_task;
-  keyentry_t *entry;
+  void *value = NULL;
 
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
+  if (!__atomic_load_n (&keystore, __ATOMIC_ACQUIRE))
+    return NULL;
 
-  this_task = iexec->FindTask(NULL);
-
+  this_task = iexec->FindTask (NULL);
   iexec->ObtainSemaphoreShared (&keystore->sem);
-  entry = find_keyentry(__key.id, this_task);
+  if (key_is_live (__key))
+    {
+      keyentry_t *entry = find_keyentry (__key.id, this_task);
+      if (entry)
+	value = (void *) entry->data;
+    }
   iexec->ReleaseSemaphore (&keystore->sem);
-  return entry?((void*)entry->data):NULL;
+  return value;
 }
 
 int
@@ -372,12 +412,16 @@ __gthread_setspecific (__gthread_key_t __key, const void *__v)
   struct Task *this_task;
   keyentry_t *entry;
 
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
+  if (!__atomic_load_n (&keystore, __ATOMIC_ACQUIRE))
+    return EINVAL;
 
-  this_task = iexec->FindTask(NULL);
-
+  this_task = iexec->FindTask (NULL);
   iexec->ObtainSemaphore (&keystore->sem);
+  if (!key_is_live (__key))
+    {
+      iexec->ReleaseSemaphore (&keystore->sem);
+      return EINVAL;
+    }
   if (!(entry = find_keyentry(__key.id, this_task)))
     {
       /* Specific not found for this task, allocate a new entry */
