@@ -1895,7 +1895,9 @@ rs6000_hard_regno_nregs_internal (int regno, machine_mode mode)
 		? UNITS_PER_VSX_WORD
 		: UNITS_PER_FP_WORD);
 
-  else if (SPE_SIMD_REGNO_P (regno) && TARGET_SPE && SPE_VECTOR_MODE (mode))
+  /* The 64-bit SPE accumulator occupies a single hard register.
+     Counting it as two words would overlap the adjacent SPEFSCR.  */
+  else if (TARGET_SPE && regno == SPE_ACC_REGNO)
     reg_size = UNITS_PER_SPE_WORD;
 
   else if (ALTIVEC_REGNO_P (regno))
@@ -2027,9 +2029,9 @@ rs6000_hard_regno_mode_ok_uncached (int regno, machine_mode mode)
     return (VECTOR_MEM_ALTIVEC_OR_VSX_P (mode)
 	    || mode == V1TImode);
 
-  /* ...but GPRs can hold SIMD data on the SPE in one register.  */
-  if (SPE_SIMD_REGNO_P (regno) && TARGET_SPE && SPE_VECTOR_MODE (mode))
-    return 1;
+  /* SPE instructions refer to the accumulator as a V2SI register.  */
+  if (regno == SPE_ACC_REGNO)
+    return TARGET_SPE && mode == V2SImode;
 
   /* We cannot put non-VSX TImode or PTImode anywhere except general register
      and it must be able to fit within the register set.  */
