@@ -30,6 +30,11 @@
 
 #ifdef _GLIBCXX_HAVE_UNISTD_H
 # include <unistd.h>
+# if defined(__amigaos4__) && defined(__CLIB2__)
+// The SDK declares pathconf but clib2 does not provide it.  Use the
+// existing getcwd buffer growth loop in both filesystem implementations.
+#  undef _PC_PATH_MAX
+# endif
 # ifdef _GLIBCXX_HAVE_FCNTL_H
 #  include <fcntl.h>  // AT_FDCWD, O_TRUNC etc.
 # endif

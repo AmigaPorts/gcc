@@ -231,6 +231,9 @@ case "${host_os}" in
       powerpc*)
         # AmigaOS 4
         os_include_dir="os/amigaos"
+        # Libtool links libstdc++.so with -nostdlib.  Resolve the hidden
+        # PowerPC save/restore helpers locally, as in REAL_LIBGCC_SPEC.
+        OPT_LDFLAGS="${OPT_LDFLAGS} -Wl,-lgcc,-l:libgcc.a"
         if ${CXX} ${CPPFLAGS} ${CXXFLAGS} -dM -E -x c++ /dev/null \
            | grep -q '__NEWLIB__'; then
           ac_cv_header_fenv_h=no
