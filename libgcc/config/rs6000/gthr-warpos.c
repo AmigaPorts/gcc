@@ -187,6 +187,42 @@ __gthread_once (__gthread_once_t *once, void (*func) (void))
 
 /******************************************************************************/
 
+/* Memory that can outlive the thread that asks for it.
+
+   AllocVecPPC takes memory from the pools of the calling task, and WarpOS
+   frees those when the task ends.  So whatever a thread can leave behind
+   for others comes from a pool of the task that was there before the first
+   thread.  Any task can use a pool, WarpOS does the locking.  */
+static APTR shared_pool;
+static __gthread_once_t shared_once = __GTHREAD_ONCE_INIT;
+
+static void
+init_shared (void)
+{
+  /* For a program that was started from a shell this task can live until the
+     shell is closed.  A puddle stays as long as one block in it is used, and
+     WarpOS 16.1 keeps even an empty one until the task ends.  So keep them
+     small.  */
+  shared_pool = CreatePoolPPC (MEMF_PUBLIC, 0x1000, 0x800);
+}
+
+static void *
+alloc_shared (ULONG size)
+{
+  void *mem = AllocPooledPPC (shared_pool, size);
+  if (mem)
+    memset (mem, 0, size);
+  return mem;
+}
+
+static void
+free_shared (void *mem, ULONG size)
+{
+  FreePooledPPC (shared_pool, mem, size);
+}
+
+/******************************************************************************/
+
 /* We keep the entries of each key organized as a single linked list */
 struct keyentry
 {
@@ -203,21 +239,22 @@ struct key
   void (*destroy) (void *);
 };
 
+/* The number of keys that need no array of their own.  */
+#define FIRST_KEYS 12
+
 typedef struct
 {
   struct SignalSemaphorePPC sem;
 
   /* Each key is a single slot */
   struct key *keys;
+  struct key first_keys[FIRST_KEYS];
 
   /* How many new keys */
   int num_key_entries;
 
   /* How many keys are allocated in total */
   int num_key_entries_allocated;
-
-  /* Pool from which all key entries are allocated */
-  APTR keyentry_pool;
 
   int num_threads;
 } keystore_t;
@@ -230,14 +267,16 @@ static __gthread_once_t keystore_once = __GTHREAD_ONCE_INIT;
  */
 static void init_keystore(void)
 {
+  __gthread_once (&shared_once, init_shared);
+  if (!shared_pool)
+    return;
   if (!(keystore = (keystore_t *)AllocVecPPC (sizeof(*keystore), MEMF_CLEAR, 0L)))
     return;
   if (InitSemaphorePPC (&keystore->sem) == SSPPC_SUCCESS)
     {
-      keystore->keyentry_pool = CreatePoolPPC (MEMF_PUBLIC, 0x100000, 0x50000);
-      if (keystore->keyentry_pool)
-	return;
-      FreeSemaphorePPC (&keystore->sem);
+      keystore->keys = keystore->first_keys;
+      keystore->num_key_entries_allocated = FIRST_KEYS;
+      return;
     }
   FreeVecPPC (keystore);
   keystore = NULL;
@@ -257,16 +296,15 @@ int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
       struct key *new_keys;
       int new_num_key_entries_allocated = keystore->num_key_entries_allocated * 2 + 4;
 
-      if (!(new_keys = (struct key *)AllocVecPPC (sizeof(*new_keys) * new_num_key_entries_allocated, 0, 0L)))
+      /* The thread that creates a key can end before the others do.  */
+      if (!(new_keys = (struct key *)alloc_shared (sizeof(*new_keys) * new_num_key_entries_allocated)))
 	{
 	  ReleaseSemaphorePPC (&keystore->sem);
 	  return ENOMEM;
 	}
-      if (keystore->keys)
-	{
-	  memcpy (new_keys, keystore->keys, keystore->num_key_entries * sizeof(*new_keys));
-	  FreeVecPPC (keystore->keys);
-	}
+      memcpy (new_keys, keystore->keys, keystore->num_key_entries * sizeof(*new_keys));
+      if (keystore->keys != keystore->first_keys)
+	free_shared (keystore->keys, keystore->num_key_entries_allocated * sizeof(*new_keys));
       keystore->keys = new_keys;
       keystore->num_key_entries_allocated = new_num_key_entries_allocated;
     }
@@ -289,7 +327,7 @@ __gthread_key_delete (__gthread_key_t __key)
     {
       keyentry_t *entry = key->first;
       key->first = entry->next;
-      FreePooledPPC (keystore->keyentry_pool, entry, sizeof (*entry));
+      free_shared (entry, sizeof (*entry));
     }
   key->destroy = NULL;
 
@@ -342,7 +380,7 @@ __gthread_setspecific (__gthread_key_t __key, const void *__v)
   if (!(entry = find_keyentry(__key.id, this_task)))
     {
       /* Specific not found for this task, allocate a new entry */
-      if (!(entry = (keyentry_t *)AllocPooledPPC(keystore->keyentry_pool, sizeof(keyentry_t))))
+      if (!(entry = (keyentry_t *)alloc_shared (sizeof (keyentry_t))))
 	{
 	  ReleaseSemaphorePPC (&keystore->sem);
 	  return ENOMEM;
@@ -581,21 +619,22 @@ static __gthread_once_t threadstore_once = __GTHREAD_ONCE_INIT;
 
 /**
  * Allocate data structure for a new thread and prepare it with
- * a new id.
+ * a new id.  The thread that creates another one can end first, so the
+ * memory must not belong to it.
  */
 static threadentry_t *__gthread_new_threadentry (void)
 {
   threadentry_t *thr;
   int thr_id;
 
-  if (!(thr = (threadentry_t *)AllocVecPPC (sizeof (*thr), MEMF_CLEAR, 0L)))
+  if (!(thr = (threadentry_t *)alloc_shared (sizeof (*thr))))
     return NULL;
 
   ObtainSemaphorePPC (&threadstore->sem);
   if (threadstore->next_thread_id > INT_MAX)
     {
       ReleaseSemaphorePPC (&threadstore->sem);
-      FreeVecPPC (thr);
+      free_shared (thr, sizeof (*thr));
       return NULL;
     }
   thr_id = threadstore->next_thread_id++;
@@ -627,6 +666,9 @@ static void init_threadstore (void)
 {
   threadentry_t *thr;
 
+  __gthread_once (&shared_once, init_shared);
+  if (!shared_pool)
+    return;
   if (!(threadstore = (threadstore_t *)AllocVecPPC (sizeof(*threadstore), MEMF_CLEAR, 0L)))
     return;
   if (InitSemaphorePPC (&threadstore->sem) != SSPPC_SUCCESS)
@@ -634,13 +676,16 @@ static void init_threadstore (void)
   /* A default-constructed std::thread::id has native handle zero.  */
   threadstore->next_thread_id = 1;
 
-  /* Create thread structure for this thread (aka root thread) */
-  if (!(thr = __gthread_new_threadentry ()))
+  /* Create thread structure for this thread (aka root thread).  It stays
+     until the program ends, so it must not keep a puddle of the shared
+     pool.  */
+  if (!(thr = (threadentry_t *)AllocVecPPC (sizeof (*thr), MEMF_CLEAR, 0L)))
     {
       FreeSemaphorePPC (&threadstore->sem);
       goto bailout;
     }
   alloc_cond_signal (thr);
+  thr->id = threadstore->next_thread_id++;
   thr->process = FindTaskPPC(NULL);
 
   threadstore->threads = thr;
@@ -678,7 +723,7 @@ destroy_thread_keys (struct TaskPPC *task)
 	  *link = entry->next;
 	  const void *data = entry->data;
 	  void (*destroy) (void *) = keystore->keys[i].destroy;
-	  FreePooledPPC (keystore->keyentry_pool, entry, sizeof (*entry));
+	  free_shared (entry, sizeof (*entry));
 	  if (pass < destructor_iterations && data && destroy)
 	    {
 	      ReleaseSemaphorePPC (&keystore->sem);
@@ -701,7 +746,7 @@ remove_threadentry (threadentry_t *thr)
   while (*link != thr)
     link = &(*link)->next;
   *link = thr->next;
-  FreeVecPPC (thr);
+  free_shared (thr, sizeof (*thr));
 }
 
 static int
@@ -738,7 +783,11 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
   /* Initialize our private threadstore, but only once */
   __gthread_once (&threadstore_once, init_threadstore);
 
-  if (!threadstore)
+  /* The first thread is about to start.  What the threads share must belong
+     to the task that is here now, so do not leave it to them.  */
+  __gthread_once (&keystore_once, init_keystore);
+
+  if (!threadstore || !keystore)
     return ENOMEM;
 
   if (!(threadentry = __gthread_new_threadentry ()))
@@ -756,7 +805,7 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
   threadentry->process = CreateTaskPPC (tags);
   if (!threadentry->process)
     {
-      FreeVecPPC (threadentry);
+      free_shared (threadentry, sizeof (*threadentry));
       return EAGAIN;
     }
 
