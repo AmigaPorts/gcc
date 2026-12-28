@@ -133,6 +133,8 @@ struct threadentry
    * cond wait list so we can embed the linking in this structure.
    */
   struct threadentry *next_in_cond_wait_list;
+  /* Address of the link to this entry, or NULL once dequeued.  */
+  struct threadentry **cond_wait_link;
 };
 
 typedef struct threadentry threadentry_t;
@@ -928,30 +930,19 @@ __gthread_close_main_timer (void)
 
 /******************************************************************************/
 
-/**
- * Remove the given thread from the condition wait list.
- */
+/* Unlink THR with threadstore->sem held.  A notifier may already have
+   removed it, in which case the condition variable can be gone too.  */
 static void
-__gthread_remove_thread_from_cond_wait_list (__internal_gthread_cond_t *cond, threadentry_t *thr)
+__gthread_remove_thread_from_cond_wait_list (threadentry_t *thr)
 {
-  threadentry_t *cur_thr, *prev_thr;
+  if (!thr->cond_wait_link)
+    return;
 
-  prev_thr = NULL;
-  cur_thr = cond->u.i.first_in_cond_wait_list;
-  while (cur_thr)
-    {
-      if (cur_thr == thr)
-        {
-          if (!prev_thr)
-            cond->u.i.first_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
-          else
-            prev_thr->next_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
-          break;
-        }
-
-      prev_thr = cur_thr;
-      cur_thr = cur_thr->next_in_cond_wait_list;
-    }
+  *thr->cond_wait_link = thr->next_in_cond_wait_list;
+  if (thr->next_in_cond_wait_list)
+    thr->next_in_cond_wait_list->cond_wait_link = thr->cond_wait_link;
+  thr->cond_wait_link = NULL;
+  thr->next_in_cond_wait_list = NULL;
 }
 
 int
@@ -984,10 +975,7 @@ __gthread_cond_signal (__gthread_cond_t *__cond)
 
   if ((thr = cond->u.i.first_in_cond_wait_list))
     {
-      /* Remove us from the list, then signal */
-      cond->u.i.first_in_cond_wait_list = thr->next_in_cond_wait_list;
-      thr->next_in_cond_wait_list = NULL;
-
+      __gthread_remove_thread_from_cond_wait_list (thr);
       iexec->Signal (&thr->process->pr_Task, SIGF_SINGLE);
     }
 
@@ -1011,18 +999,10 @@ __gthread_cond_broadcast (__gthread_cond_t *__cond)
   /* See __gthread_cond_signal() */
   iexec->ObtainSemaphore (&threadstore->sem);
 
-  thr = cond->u.i.first_in_cond_wait_list;
-  cond->u.i.first_in_cond_wait_list = NULL;
-
-  while (thr)
+  while ((thr = cond->u.i.first_in_cond_wait_list))
     {
-      threadentry_t *next_thr = thr->next_in_cond_wait_list;
-
-      thr->next_in_cond_wait_list = NULL;
-
+      __gthread_remove_thread_from_cond_wait_list (thr);
       iexec->Signal (&thr->process->pr_Task, SIGF_SINGLE);
-
-      thr = next_thr;
     }
 
   iexec->ReleaseSemaphore (&threadstore->sem);
@@ -1042,6 +1022,10 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
   /* Enqueue us into this thread's dedicated cond wait list */
   iexec->ObtainSemaphore (&threadstore->sem);
   self_thr->next_in_cond_wait_list = cond->u.i.first_in_cond_wait_list;
+  if (self_thr->next_in_cond_wait_list)
+    self_thr->next_in_cond_wait_list->cond_wait_link
+      = &self_thr->next_in_cond_wait_list;
+  self_thr->cond_wait_link = &cond->u.i.first_in_cond_wait_list;
   cond->u.i.first_in_cond_wait_list = self_thr;
 
   /* Along the way, clear SIGF_SINGLE bit to avoid spurious signals */
@@ -1049,11 +1033,19 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
 
   iexec->ReleaseSemaphore (&threadstore->sem);
 
-  /* TODO: Set a condition variable, which the notifier is supposed to change
-   * to avoid more suspsious signals. However, the caller is supposed to check
-   * the condition anyway, so suspsious wakes are perhaps acceptable.
-   */
   __gthread_mutex_unlock (mutex);
+}
+
+/* SIGF_SINGLE can wake a task without a notification.  Always withdraw
+   its entry before returning, even if a timer and a signal arrived
+   together.  The caller may immediately wait on a different condition.  */
+static void
+__gthread_cond_wait_finish (threadentry_t *thr, __gthread_mutex_t *mutex)
+{
+  iexec->ObtainSemaphore (&threadstore->sem);
+  __gthread_remove_thread_from_cond_wait_list (thr);
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  __gthread_mutex_lock (mutex);
 }
 
 int
@@ -1068,14 +1060,10 @@ __gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  /* Wait for anyone notifiying us */
+  /* Wait for a signal */
   while (!(iexec->Wait (SIGF_SINGLE) & SIGF_SINGLE));
 
-  __gthread_mutex_lock (mutex);
-
-  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
-   * the cond's waiting list
-   */
+  __gthread_cond_wait_finish (self_thr, mutex);
   return 0;
 }
 
@@ -1088,7 +1076,6 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
   threadentry_t *self_thr;
   uint32_t timer_mask;
   struct timeval tv_now;
-  uint32_t sigs;
   int borrow = 0;
   int err;
 
@@ -1124,28 +1111,17 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  /* Wait for anyone notifiying us or a timeout, note that according to
+  /* Wait for a signal or a timeout, note that according to
    * some docs we should not wait on other signals when using SIGF_SINGLE,
    * but we do it nonetheless.  */
   timer_mask = 1UL << self_thr->timer_port->mp_SigBit;
-  sigs = iexec->Wait (SIGF_SINGLE | timer_mask);
+  iexec->Wait (SIGF_SINGLE | timer_mask);
 
   if (!(iexec->CheckIO (&self_thr->timer_io->Request)))
     iexec->AbortIO (&self_thr->timer_io->Request);
   iexec->WaitIO (&self_thr->timer_io->Request);
 
-  __gthread_mutex_lock (mutex);
-
-  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
-   * the cond's waiting list, but if this was a timeout, we have not yet been
-   * removed. So we remove ourselves. This is safe, even if we have been removed.
-   */
-  if (!(sigs & SIGF_SINGLE))
-    {
-      iexec->ObtainSemaphore (&threadstore->sem);
-      __gthread_remove_thread_from_cond_wait_list (cond, self_thr);
-      iexec->ReleaseSemaphore (&threadstore->sem);
-    }
+  __gthread_cond_wait_finish (self_thr, mutex);
   return err;
 }
 
