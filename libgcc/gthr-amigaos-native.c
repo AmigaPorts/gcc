@@ -583,6 +583,8 @@ static void init_threadstore (void)
   if (!(threadstore = (threadstore_t *)iexec->AllocVec (sizeof(*threadstore), MEMF_CLEAR)))
     return;
   iexec->InitSemaphore (&threadstore->sem);
+  /* Zero denotes a default-constructed std::thread::id.  */
+  threadstore->next_thread_id = 1;
 
   /* Create thread structure for this thread (aka root thread) */
   if (!(thr = __gthread_new_threadentry ()))
@@ -595,6 +597,17 @@ bailout:
   if (threadstore)
     iexec->FreeVec (threadstore);
   threadstore = NULL;
+}
+
+/* Called with threadstore->sem held by the last owner of THR.  */
+static void
+remove_threadentry (threadentry_t *thr)
+{
+  threadentry_t **link = &threadstore->threads;
+  while (*link != thr)
+    link = &(*link)->next;
+  *link = thr->next;
+  iexec->FreeVec (thr);
 }
 
 static int __gthread_entry(STRPTR args UNUSED, int32 length UNUSED, APTR execbase UNUSED)
@@ -688,8 +701,18 @@ static int __gthread_entry(STRPTR args UNUSED, int32 length UNUSED, APTR execbas
 
   __gthread_close_timer (thr);
 
-  /* Publish the result after the thread-specific destructors ran.  */
-  __atomic_store_n (&thr->finished, 1, __ATOMIC_RELEASE);
+  /* A detached thread owns its record until it finishes.  Otherwise
+     leave the result for join or a later detach, but forget the task
+     address now since DOS may reuse it.  */
+  if (task->tc_UserData == thr)
+    task->tc_UserData = NULL;
+  iexec->ObtainSemaphore (&threadstore->sem);
+  thr->process = NULL;
+  if (thr->detached)
+    remove_threadentry (thr);
+  else
+    __atomic_store_n (&thr->finished, 1, __ATOMIC_RELEASE);
+  iexec->ReleaseSemaphore (&threadstore->sem);
   return 0;
 }
 
@@ -726,15 +749,20 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
                 NP_CloseError, FALSE,
                 TAG_DONE);
 
+  if (!threadentry->process)
+    {
+      iexec->FreeVec (threadentry);
+      return EAGAIN;
+    }
+
   iexec->ObtainSemaphore (&threadstore->sem);
   threadentry->next = threadstore->threads;
   threadstore->threads = threadentry;
   iexec->ReleaseSemaphore (&threadstore->sem);
 
-  /* Signal that we have enqueued the task */
-  iexec->Signal (&threadentry->process->pr_Task, SIGBREAKF_CTRL_F);
-
+  /* The worker can detach itself and finish as soon as we signal it.  */
   *thread = threadentry->id;
+  iexec->Signal (&threadentry->process->pr_Task, SIGBREAKF_CTRL_F);
   return 0;
 }
 
@@ -768,40 +796,62 @@ int
 __gthread_join (__gthread_t thread, void **value_ptr)
 {
   threadentry_t *thr;
-
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
+  struct Task *self;
+  int err = 0;
 
   if (!threadstore)
     return ESRCH;
 
-  iexec->ObtainSemaphoreShared (&threadstore->sem);
+  self = iexec->FindTask (NULL);
+  /* Claim the entry before dropping the lock to wait.  Neither detach
+     nor another joiner may release it while we read the result.  */
+  iexec->ObtainSemaphore (&threadstore->sem);
   thr = find_threadentry_by_id (thread);
-  iexec->ReleaseSemaphore (&threadstore->sem);
   if (!thr)
-    return ESRCH;
+    err = ESRCH;
+  else if (thr->process == (struct Process *) self)
+    err = EDEADLK;
+  else if (!thr->entry || thr->detached || thr->joiner_task)
+    err = EINVAL;
+  else
+    thr->joiner_task = self;
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  if (err)
+    return err;
 
-  /* A live task cannot wait for itself.  The address of a finished
-     process can already belong to a different task.  */
-  if (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE)
-      && thr->process == (struct Process *) iexec->FindTask (NULL))
-    return EDEADLK;
-
-  /* FIXME: This is very ugly, use SIGF_SINGLE */
   while (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
     idos->Delay (1);
 
   if (value_ptr)
     *value_ptr = thr->result;
+
+  iexec->ObtainSemaphore (&threadstore->sem);
+  remove_threadentry (thr);
+  iexec->ReleaseSemaphore (&threadstore->sem);
   return 0;
 }
 
 int
 __gthread_detach (__gthread_t thread)
 {
-  threadentry_t *thr = find_threadentry_by_id (thread);
-  thr->detached = 1;
-  return 0;
+  threadentry_t *thr;
+  int err = 0;
+
+  if (!threadstore)
+    return ESRCH;
+
+  iexec->ObtainSemaphore (&threadstore->sem);
+  thr = find_threadentry_by_id (thread);
+  if (!thr)
+    err = ESRCH;
+  else if (!thr->entry || thr->detached || thr->joiner_task)
+    err = EINVAL;
+  else if (__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
+    remove_threadentry (thr);
+  else
+    thr->detached = 1;
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  return err;
 }
 
 int
@@ -810,31 +860,28 @@ __gthread_equal (__gthread_t t1, __gthread_t t2)
   return t1 == t2;
 }
 
+/* A live thread owns its entry, even after detach.  Only the lookup
+   needs to be protected from other threads leaving the list.  */
+static threadentry_t *
+current_threadentry (void)
+{
+  threadentry_t *thr;
+
+  __gthread_once (&threadstore_once, init_threadstore);
+  if (!threadstore)
+    return NULL;
+
+  iexec->ObtainSemaphoreShared (&threadstore->sem);
+  thr = find_threadentry_by_process ((struct Process *) iexec->FindTask (NULL));
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  return thr;
+}
+
 __gthread_t
 __gthread_self (void)
 {
-  struct Task *task;
-  threadentry_t *thr;
-  __gthread_t id;
-
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
-
-  /* Initialize our private threadstore, but only once */
-  __gthread_once (&threadstore_once, init_threadstore);
-
-  task = iexec->FindTask(NULL);
-  iexec->ObtainSemaphoreShared (&threadstore->sem);
-  if ((thr = find_threadentry_by_process ((struct Process *)task)))
-    {
-      id = thr->id;
-    }
-  else
-    /* FIXME: Record this thread */
-    id = -1;
-
-  iexec->ReleaseSemaphore (&threadstore->sem);
-  return id;
+  threadentry_t *thr = current_threadentry ();
+  return thr ? thr->id : -1;
 }
 
 int
@@ -873,30 +920,9 @@ __gthread_close_timer(threadentry_t *thr)
 static int
 __gthread_open_timer(threadentry_t **thr_p)
 {
-  threadentry_t *thr;
-  struct Task *task;
-
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
-
-  /* Initialize our private threadstore, but only once.  This may be the
-   * first gthread call of the process.
-   */
-  __gthread_once (&threadstore_once, init_threadstore);
-
-  if (!threadstore)
-    return ENOMEM;
-
-  task = iexec->FindTask(NULL);
-
-  iexec->ObtainSemaphoreShared (&threadstore->sem);
-  if (!(thr = find_threadentry_by_process((struct Process*)task)))
-    {
-      /* This is not our thread */
-      iexec->ReleaseSemaphore (&threadstore->sem);
-      return EPERM;
-    }
-  iexec->ReleaseSemaphore (&threadstore->sem);
+  threadentry_t *thr = current_threadentry ();
+  if (!thr)
+    return threadstore ? EPERM : ENOMEM;
 
   /* Only we can open the timer device */
   if (!thr->timer_port)
@@ -933,10 +959,7 @@ __gthread_close_main_timer (void)
   if (!threadstore)
     return;
 
-  iexec->ObtainSemaphoreShared (&threadstore->sem);
-  thr = find_threadentry_by_process ((struct Process *)iexec->FindTask (NULL));
-  iexec->ReleaseSemaphore (&threadstore->sem);
-
+  thr = current_threadentry ();
   if (thr)
     __gthread_close_timer (thr);
 }
@@ -1006,6 +1029,9 @@ __gthread_cond_broadcast (__gthread_cond_t *__cond)
   /* Initialize our private threadstore, but only once */
   __gthread_once (&threadstore_once, init_threadstore);
 
+  if (!threadstore)
+    return ENOMEM;
+
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
   threadentry_t *thr;
 
@@ -1065,10 +1091,9 @@ int
 __gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
 {
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
-  __gthread_t self = __gthread_self ();
-  threadentry_t *self_thr;
+  threadentry_t *self_thr = current_threadentry ();
 
-  if (!(self_thr = find_threadentry_by_id (self)))
+  if (!self_thr)
     return EINVAL;
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
