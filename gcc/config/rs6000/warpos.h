@@ -77,12 +77,16 @@
 %{fvec:-maltivec -include altivec.h} %{fno-vec:-mno-altivec} \
 %<fvec %<fno-vec "
 
-/* Local Objective-C catch types use .LDFCM references.  Put them in
+/* The WarpOS runtime passes floating-point arguments in FPRs.  Check the
+   effective options here because -mcpu can also select soft float.
+   Local Objective-C catch types use .LDFCM references.  Put them in
    separate sections so the linker can collect them in the same hunk
    as the exception tables, as required for PC-relative relocations.  */
 #define SUB3TARGET_OVERRIDE_OPTIONS                                   \
   do                                                                  \
     {                                                                 \
+      if (TARGET_SOFT_FLOAT || !TARGET_FPRS)                          \
+	error ("WarpOS requires the hardware floating-point ABI");    \
       if (TARGET_ALTIVEC)                                             \
 	{                                                             \
 	  rs6000_altivec_abi = 1;                                     \
