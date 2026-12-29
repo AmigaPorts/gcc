@@ -119,6 +119,9 @@ struct threadentry
      link that contains this entry, or is NULL once it was notified.  */
   struct threadentry *next_in_cond_wait_list;
   struct threadentry **wait_link;
+
+  /* Mask of the signal that ends this thread's condition waits.  */
+  ULONG cond_signal;
 };
 
 typedef struct threadentry threadentry_t;
@@ -603,6 +606,20 @@ static threadentry_t *__gthread_new_threadentry (void)
   return thr;
 }
 
+/* A condition wait cannot use SIGF_SINGLE.  While a thread is queued on
+   a condition it also obtains semaphores, in WaitTime and to lock the
+   mutex again, and a contended ObtainSemaphorePPC clears SIGF_SINGLE and
+   waits for it itself.  So each thread is woken with a signal of its own,
+   which only its task can allocate.  A thread whose task has none left
+   polls: see poll_cond_wait.  */
+static void
+alloc_cond_signal (threadentry_t *thr)
+{
+  LONG bit = AllocSignalPPC (-1);
+  if (bit >= 0)
+    thr->cond_signal = 1UL << bit;
+}
+
 /**
  * Initialize our threadstore.
  */
@@ -623,6 +640,7 @@ static void init_threadstore (void)
       FreeSemaphorePPC (&threadstore->sem);
       goto bailout;
     }
+  alloc_cond_signal (thr);
   thr->process = FindTaskPPC(NULL);
 
   threadstore->threads = thr;
@@ -694,6 +712,7 @@ __gthread_entry (STRPTR args UNUSED, LONG length UNUSED, APTR execbase UNUSED)
     ;
   struct TaskPPC *task = FindTaskPPC (NULL);
   threadentry_t *thr = (threadentry_t *) task->tp_Task.tc_UserData;
+  alloc_cond_signal (thr);
   void *result = thr->entry (thr->args);
   destroy_thread_keys (task);
 
@@ -868,6 +887,33 @@ current_threadentry (void)
   return thr;
 }
 
+/* A program started from a shell runs on the process of that shell, and
+   WarpOS copies the signal allocation of the main thread's task to it.
+   So give the signal of the thread that exits the program back.  The
+   tasks of the other threads end with their signals.  */
+static void
+free_cond_signal_at_exit (void)
+{
+  if (__atomic_load_n (&threadstore_once.data1, __ATOMIC_ACQUIRE) != 1
+      || !threadstore)
+    return;
+
+  ObtainSemaphorePPC (&threadstore->sem);
+  threadentry_t *thr = find_threadentry_by_process (FindTaskPPC (NULL));
+  if (thr && thr->cond_signal)
+    {
+      FreeSignalPPC (__builtin_ctzl (thr->cond_signal));
+      thr->cond_signal = 0;
+    }
+  ReleaseSemaphorePPC (&threadstore->sem);
+}
+
+/* The startup code runs the .fini entries from the highest priority down.
+   Newlib runs the atexit functions and the static destructors, which can
+   still wait on a condition, at 210.  */
+static void *const fini_cond_signal[2] __attribute__ ((section (".fini"), used))
+  = { (void *) free_cond_signal_at_exit, (void *) 200 };
+
 __gthread_t
 __gthread_self (void)
 {
@@ -895,6 +941,7 @@ __gthread_objc_thread_add (void)
   threadentry_t *thr = __gthread_new_threadentry ();
   if (!thr)
     return -1;
+  alloc_cond_signal (thr);
   thr->process = FindTaskPPC (NULL);
   thr->external = 1;
   ObtainSemaphorePPC (&threadstore->sem);
@@ -913,6 +960,9 @@ __gthread_objc_thread_remove (void)
       thr->objc_data = NULL;
       if (thr->external)
 	{
+	  /* The task lives on, so give its signal back.  */
+	  if (thr->cond_signal)
+	    FreeSignalPPC (__builtin_ctzl (thr->cond_signal));
 	  ObtainSemaphorePPC (&threadstore->sem);
 	  remove_threadentry (thr);
 	  ReleaseSemaphorePPC (&threadstore->sem);
@@ -972,7 +1022,7 @@ finish_cond_wait (threadentry_t *thr, int result)
     unlink_cond_waiter (thr);
   else
     result = 0;
-  SetSignalPPC (0L, SIGF_SINGLE);
+  SetSignalPPC (0L, thr->cond_signal);
   ReleaseSemaphorePPC (&threadstore->sem);
   return result;
 }
@@ -1003,7 +1053,7 @@ __gthread_cond_signal (__gthread_cond_t *__cond)
   if ((thr = cond->u.i.first_in_cond_wait_list))
     {
       unlink_cond_waiter (thr);
-      SignalPPC (thr->process, SIGF_SINGLE);
+      SignalPPC (thr->process, thr->cond_signal);
     }
 
   ReleaseSemaphorePPC (&threadstore->sem);
@@ -1029,7 +1079,7 @@ __gthread_cond_broadcast (__gthread_cond_t *__cond)
   while ((thr = cond->u.i.first_in_cond_wait_list))
     {
       unlink_cond_waiter (thr);
-      SignalPPC (thr->process, SIGF_SINGLE);
+      SignalPPC (thr->process, thr->cond_signal);
     }
 
   ReleaseSemaphorePPC (&threadstore->sem);
@@ -1052,12 +1102,29 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
   self_thr->wait_link = &cond->u.i.first_in_cond_wait_list;
   cond->u.i.first_in_cond_wait_list = self_thr;
 
-  /* Along the way, clear SIGF_SINGLE bit to avoid spurious signals */
-  SetSignalPPC (0L, SIGF_SINGLE);
+  /* Along the way, clear our signal to avoid spurious wakeups */
+  SetSignalPPC (0L, self_thr->cond_signal);
 
   ReleaseSemaphorePPC (&threadstore->sem);
 
   __gthread_mutex_unlock (mutex);
+}
+
+/* Number of microseconds between two looks at a condition by a thread
+   that has no signal.  */
+#define __GTHREAD_COND_POLL_SLICE 1000
+
+/* Stand in for a wait by a thread that has no signal.  libstdc++ ignores
+   an error from a condition wait, so its caller would test its predicate
+   again and again with the mutex locked, and no thread could make it true.
+   Unlock the mutex for a while and let the caller see a spurious wakeup.  */
+static void
+poll_cond_wait (__gthread_mutex_t *mutex, ULONG usec)
+{
+  __gthread_mutex_unlock (mutex);
+  if (usec)
+    WaitTime (0L, usec);
+  __gthread_mutex_lock (mutex);
 }
 
 int
@@ -1066,12 +1133,17 @@ __gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
   threadentry_t *self_thr = current_threadentry ();
 
-  if (!self_thr)
-    return EINVAL;
+  if (!self_thr || !self_thr->cond_signal)
+    {
+      poll_cond_wait (mutex, __GTHREAD_COND_POLL_SLICE);
+      return 0;
+    }
+
+  ULONG mask = self_thr->cond_signal;
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  while (!(WaitPPC (SIGF_SINGLE) & SIGF_SINGLE))
+  while (!(WaitPPC (mask) & mask))
     ;
   __gthread_mutex_lock (mutex);
   return finish_cond_wait (self_thr, 0);
@@ -1102,15 +1174,26 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
   threadentry_t *self_thr = current_threadentry ();
 
-  if (!self_thr)
-    return EINVAL;
+  /* Read the clock before another thread can signal us.  That is a call
+     to the 68k side, which waits for every allocated signal and passes
+     those that arrive on to the 68k process.  */
+  ULONG timer = __gthread_wait_usec (abs_timeout);
+
+  if (!self_thr || !self_thr->cond_signal)
+    {
+      ULONG slice = timer < __GTHREAD_COND_POLL_SLICE
+		    ? timer : __GTHREAD_COND_POLL_SLICE;
+      poll_cond_wait (mutex, slice);
+      return slice == timer ? ETIMEDOUT : 0;
+    }
+
+  ULONG mask = self_thr->cond_signal;
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  ULONG timer = __gthread_wait_usec (abs_timeout);
-  sigs = timer ? WaitTime (SIGF_SINGLE, timer) : 0;
+  sigs = timer ? WaitTime (mask, timer) : 0;
   __gthread_mutex_lock (mutex);
-  return finish_cond_wait (self_thr, sigs & SIGF_SINGLE ? 0 : ETIMEDOUT);
+  return finish_cond_wait (self_thr, sigs & mask ? 0 : ETIMEDOUT);
 }
 
 int
