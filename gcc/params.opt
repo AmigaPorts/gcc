@@ -445,6 +445,10 @@ The maximum number of stmts in loop nest for loop interchange.
 Common Joined UInteger Var(param_loop_interchange_stride_ratio) Init(2) Param Optimization
 The minimum stride ratio for loop interchange to be profitable.
 
+-param=lim-speculative-member-loads=
+Common Joined UInteger Var(param_lim_speculative_member_loads) Init(0) IntegerRange(0, 1) Param Optimization
+Move conditional loads of structure members out of loops that access the same structure in every iteration.
+
 -param=loop-invariant-max-bbs-in-loop=
 Common Joined UInteger Var(param_loop_invariant_max_bbs_in_loop) Init(10000) Param Optimization
 Max basic blocks number in loop for loop invariant motion.
