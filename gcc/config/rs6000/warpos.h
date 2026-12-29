@@ -153,7 +153,7 @@
 #define LIB_SPEC                                                       \
   "%{!woslibs:-lgccwos -lm -lglosswos -lcwos -lglosswos -lgccwos} "    \
   "%{woslibs:-lSDL_mixer -lmad -lFLAC -lvorbisfile -lvorbis -logg "    \
-  "-lmikmod -lSDL_ttf -lfreetype -lbz2 -lSDL_image -ltiff -lpng "      \
+  "-lmikmod -lSDL_ttf -lfreetype -lbz2 -lSDL_image -lwebp -ltiff -lpng " \
   "-lz -ljpeg -lSDL -lm -lgccwos -lglosswos -lcwos -lglosswos}"
 
 #undef SUBTARGET_EXTRA_SPECS
