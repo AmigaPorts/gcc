@@ -36,6 +36,7 @@
 #include "attribs.h"
 #include "rtl.h"
 #include "df.h"
+#include "cgraph.h"
 #include "alias.h"
 #include "fold-const.h"
 #include "gimple.h"
@@ -109,6 +110,7 @@ struct m68k_args
   tree fntype; /* initial function type */
   bool incoming; /* the current function's own parameters, not a call */
   bool sas; /* assign registers as -msasregparm does */
+  bool no_fp_regs; /* FP arguments go on the stack */
   const char *helper_regs; /* for a libcall with arguments in registers, the
 			      first register of each, such as "d0d2"; or null */
   /* For each hard register an argument starts in: the index of that
@@ -273,6 +275,7 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   cum->regs_already_used = 0;
   cum->arg_num = 0;
   cum->sas = false;
+  cum->no_fp_regs = false;
   cum->helper_regs = nullptr;
   for (int i = 0; i < FIRST_PSEUDO_REGISTER; i++)
     cum->reg_arg[i] = -1;
@@ -330,6 +333,34 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 #endif
 }
 
+/* Return true if DECL is a function that only this translation unit calls,
+   and only directly, so that it can take its arguments in registers without
+   an attribute or option for that.  The caller and the function must get the
+   same answer, so look at the options of the function only.  */
+
+static bool
+m68k_local_regparm_p (tree decl)
+{
+  if (!m68k_local_regparm || !decl || TREE_CODE (decl) != FUNCTION_DECL)
+    return false;
+  cgraph_node *node = cgraph_node::get (decl);
+  if (!node)
+    return false;
+  node = node->function_symbol ();
+  if (!node->local
+      || !node->can_change_signature
+      || !opt_for_fn (node->decl, optimize)
+      || profile_flag)
+    return false;
+
+  tree fntype = TREE_TYPE (node->decl);
+  return (prototype_p (fntype)
+	  && !stdarg_p (fntype)
+	  && !DECL_STATIC_CHAIN (node->decl)
+	  && !m68k_explicit_regs_p (fntype)
+	  && !lookup_attribute ("stkparm", TYPE_ATTRIBUTES (fntype)));
+}
+
 /* Initialize a variable CUM of type CUMULATIVE_ARGS
  for a call to a function whose data type is FNTYPE.
  For a library call, FNTYPE is 0.  */
@@ -352,6 +383,13 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
     fntype = NULL;
 
   m68k_init_arg_regs (cum, fntype);
+  if (cum->num_of_regs == 0 && fntype && m68k_local_regparm_p (decl))
+    {
+      cum->num_of_regs = 2;
+      /* Only fp0 and fp1 are free in a function.  With arguments in them it
+	 soon has to save another one, which takes 12 bytes on the stack.  */
+      cum->no_fp_regs = true;
+    }
   DPRINTF((stderr, "m68k_init_cumulative_args %s %d -> %d\r\n", decl ? lang_hooks.decl_printable_name (decl, 2) : "?", *cump, cum->num_of_regs));
 
   if (fntype)
@@ -483,7 +521,7 @@ m68k_arg_regno (struct m68k_args * cum, machine_mode mode, const_tree type)
       int regbegin = -1, altregbegin = -1, len;
 
       /* FIXME: The last condition below is a workaround for a bug.  */
-      if (TARGET_68881 && FLOAT_MODE_P(mode) &&
+      if (TARGET_68881 && !cum->no_fp_regs && FLOAT_MODE_P(mode) &&
       GET_MODE_UNIT_SIZE (mode) <= 12 && (GET_MODE_CLASS (mode) != MODE_COMPLEX_FLOAT || mode == SCmode))
 	{
 	  regbegin = 16; /* FPx */
