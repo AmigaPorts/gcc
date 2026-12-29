@@ -77,12 +77,16 @@
 %{fvec:-maltivec -include altivec.h} %{fno-vec:-mno-altivec} \
 %<fvec %<fno-vec "
 
-/* Local Objective-C catch types use .LDFCM references.  Put them in
+/* The WarpOS runtime passes floating-point arguments in FPRs.  Check the
+   effective options here because -mcpu can also select soft float.
+   Local Objective-C catch types use .LDFCM references.  Put them in
    separate sections so the linker can collect them in the same hunk
    as the exception tables, as required for PC-relative relocations.  */
 #define SUB3TARGET_OVERRIDE_OPTIONS                                   \
   do                                                                  \
     {                                                                 \
+      if (TARGET_SOFT_FLOAT || !TARGET_FPRS)                          \
+	error ("WarpOS requires the hardware floating-point ABI");    \
       if (TARGET_ALTIVEC)                                             \
 	{                                                             \
 	  rs6000_altivec_abi = 1;                                     \
@@ -93,15 +97,19 @@
     }                                                                 \
   while (0)
 
-/* Use the compiler's own headers before the SDK, which ships an older
-   set of Objective-C headers.  Only the SDK directories follow --sysroot.
-   Let the preprocessor handle -nostdinc and -nostdinc++ normally.  */
+/* Match cppdefault.cc for the compiler's C++ and private headers.
+   Only the platform headers below GCC_INCLUDE_DIR come from the SDK.  */
 #undef INCLUDE_DEFAULTS
 #define INCLUDE_DEFAULTS                                              \
   {                                                                   \
+    { GPLUSPLUS_INCLUDE_DIR, "G++", 1, 1,                             \
+      GPLUSPLUS_INCLUDE_DIR_ADD_SYSROOT, 0 },                         \
+    { GPLUSPLUS_TOOL_INCLUDE_DIR, "G++", 1, 1,                        \
+      GPLUSPLUS_INCLUDE_DIR_ADD_SYSROOT, 1 },                         \
+    { GPLUSPLUS_BACKWARD_INCLUDE_DIR, "G++", 1, 1,                    \
+      GPLUSPLUS_INCLUDE_DIR_ADD_SYSROOT, 0 },                         \
     { GCC_INCLUDE_DIR, "GCC", 0, 0, 0, 0 },                           \
     { "/ppc-warpos/newlib/include", 0, 0, 1, 1, 0 },                   \
-    { "/ppc-warpos/newlib/include/c++", 0, 1, 1, 1, 0 },               \
     { "/ppc-warpos/os-includeppc", 0, 0, 1, 1, 0 },                    \
     { "/ppc-warpos/include", 0, 0, 1, 1, 0 },                          \
     { "/ppc-warpos/include/sdl", 0, 0, 1, 1, 0 },                      \
