@@ -528,6 +528,12 @@ only the most relevant ones are considered to avoid quadratic time complexity.
 The induction variable optimizations give up on loops that contain more
 induction variable uses than this limit.
 
+@paindex place-increments
+@item place-increments
+If this is 1, the increment of a pointer in a loop is moved directly behind
+the last access of that size through the pointer, so that the two can become
+one access with auto-increment addressing.
+
 @paindex iv-always-prune-cand-set-bound
 @item iv-always-prune-cand-set-bound
 This parameter is used by induction variable optimization.
