@@ -1203,7 +1203,8 @@ Objective-C and Objective-C++ Dialects}.
 -mhard-float  -m68881  -msoft-float  -mpcrel
 -malign-int  -mstrict-align  -msep-data
 -mshared-library-id=@var{n}  -mid-shared-library
--mxgot  -mxtls  -mlong-jump-table-offsets}
+-mxgot  -mxtls  -mlong-jump-table-offsets
+-mno-local-regparm}
 
 @emph{MCore Options} (@ref{MCore Options})
 @gccoptlist{-mhardlit  -mdiv  -mrelax-immediates
@@ -28592,6 +28593,14 @@ Control use of the bit-field instructions.
 The @option{-m68000}, @option{-mcpu32}
 and @option{-m5200} options imply @w{@option{-mnobitfield}};
 the @option{-m68020} option implies @option{-mbitfield}.
+
+@opindex mno-local-regparm
+@opindex mlocal-regparm
+@item -mno-local-regparm
+Pass the arguments of every function on the stack that takes them there by
+its type.  By default, when optimizing, a function that is only called
+directly from the same translation unit takes its first arguments in
+registers @code{d0}, @code{d1}, @code{a0} and @code{a1}.
 
 @opindex mrtd
 @opindex mno-rtd

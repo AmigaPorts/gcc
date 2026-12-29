@@ -203,6 +203,10 @@ mxtls
 Target Mask(XTLS)
 Support TLS segment larger than 64K.
 
+mlocal-regparm
+Target Var(m68k_local_regparm) Init(1)
+Pass arguments in registers to functions that are only called directly from the same translation unit.
+
 mregparm=
 Target RejectNegative Var(m68k_regparm) Joined UInteger Init(-1)
 Pass up to <number> arguments of each kind in registers: integral arguments in d0..., pointers in a0... and, with an FPU, floating point arguments in fp0...; an integral argument or pointer with no register of its kind left takes a free one of the other kind.
