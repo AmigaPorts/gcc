@@ -907,6 +907,11 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       param_builtin_string_cmp_inline_length, 5);
 
+  /* Every CPU has (An)+, and it saves the extension word of (d16,An) or an
+     addq.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       param_place_increments, 1);
+
   /* The macro-fusion pairs only matter to the 68060's sched2, which keeps
      them together itself.  pass_dep_fusion would build RTL-SSA twice for
      every function, on any CPU, to move nothing.  */
