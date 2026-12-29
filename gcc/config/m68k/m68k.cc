@@ -6666,6 +6666,11 @@ output_andsi3 (rtx *operands)
   if (!side_effects_p (operands[0]))
     flags_operand1 = operands[0];
   flags_valid = FLAGS_VALID_YES;
+  /* 12 clocks for 16, in the same 6 bytes; the swap sets the flags for the
+     long.  */
+  if (TUNE_68000_10 && !TARGET_COLDFIRE && DATA_REG_P (operands[0])
+      && CONST_INT_P (operands[2]) && INTVAL (operands[2]) == 0xffff)
+    return "swap %0\;clr%.w %0\;swap %0";
   return "and%.l %2,%0";
 }
 
