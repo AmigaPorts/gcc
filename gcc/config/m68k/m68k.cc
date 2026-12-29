@@ -879,6 +879,11 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_ira_region, IRA_REGION_MIXED);
 
+  /* An access to (d16,An) takes 8 clocks more than a register for a word on
+     the 68000, and 12 for a long.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       param_lim_speculative_member_loads, 1);
+
   /* A constant block is copied inline when optimizing for size too, with
      up to 7 moves or a dbra loop (m68k_emit_movmemsi), so strcpy of a
      constant string can be a block copy.  A string of 30 characters is 8

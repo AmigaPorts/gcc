@@ -775,15 +775,15 @@ extract_true_false_args_from_phi (basic_block dom, gphi *phi,
 /* Determine the outermost loop to that it is possible to hoist a statement
    STMT and store it to LIM_DATA (STMT)->max_loop.  To do this we determine
    the outermost loop in that the value computed by STMT is invariant.
-   If MUST_PRESERVE_EXEC is true, additionally choose such a loop that
-   we preserve the fact whether STMT is executed.  It also fills other related
+   If EXEC_LOOP is not null, STMT must not leave that loop, because it could
+   trap where it is not executed now.  It also fills other related
    information to LIM_DATA (STMT).
 
    The function returns false if STMT cannot be hoisted outside of the loop it
    is defined in, and true otherwise.  */
 
 static bool
-determine_max_movement (gimple *stmt, bool must_preserve_exec)
+determine_max_movement (gimple *stmt, class loop *exec_loop)
 {
   basic_block bb = gimple_bb (stmt);
   class loop *loop = bb->loop_father;
@@ -792,8 +792,8 @@ determine_max_movement (gimple *stmt, bool must_preserve_exec)
   tree val;
   ssa_op_iter iter;
 
-  if (must_preserve_exec)
-    level = ALWAYS_EXECUTED_IN (bb);
+  if (exec_loop)
+    level = exec_loop;
   else
     level = superloop_at_depth (loop, 1);
   lim_data->max_loop = get_coldest_out_loop (level, loop, bb);
@@ -1105,6 +1105,96 @@ rewrite_bittest (gimple_stmt_iterator *bsi)
   return stmt;
 }
 
+/* The loops in which every iteration accesses a member of the structure that
+   an SSA name points to, by the name.  */
+
+struct always_accessed
+{
+  tree type;
+  class loop *loop;
+};
+static hash_map<tree, vec<always_accessed> > *always_accessed_structs;
+
+/* If REF is a member of the structure that an SSA name points to, return
+   the name and set *TYPE to the type of the structure.  Otherwise return
+   null.  */
+
+static tree
+pointed_to_struct (tree ref, tree *type)
+{
+  if (TREE_CODE (ref) != COMPONENT_REF)
+    return NULL_TREE;
+  while (TREE_CODE (ref) == COMPONENT_REF && !TREE_OPERAND (ref, 2))
+    ref = TREE_OPERAND (ref, 0);
+  if (TREE_CODE (ref) != MEM_REF
+      || TREE_CODE (TREE_OPERAND (ref, 0)) != SSA_NAME
+      || !integer_zerop (TREE_OPERAND (ref, 1))
+      || !COMPLETE_TYPE_P (TREE_TYPE (ref)))
+    return NULL_TREE;
+  *type = TYPE_MAIN_VARIANT (TREE_TYPE (ref));
+  return TREE_OPERAND (ref, 0);
+}
+
+/* Fill ALWAYS_ACCESSED_STRUCTS.  */
+
+static void
+find_always_accessed_structs (void)
+{
+  always_accessed_structs = new hash_map<tree, vec<always_accessed> >;
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, cfun)
+    {
+      class loop *loop = ALWAYS_EXECUTED_IN (bb);
+      if (!loop)
+	continue;
+      for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	   gsi_next (&gsi))
+	{
+	  gimple *stmt = gsi_stmt (gsi);
+	  if (nonpure_call_p (stmt))
+	    break;
+	  if (!gimple_assign_single_p (stmt) || !gimple_vuse (stmt))
+	    continue;
+	  for (tree ref : { gimple_assign_lhs (stmt),
+			    gimple_assign_rhs1 (stmt) })
+	    {
+	      tree type;
+	      if (tree base = pointed_to_struct (ref, &type))
+		always_accessed_structs->get_or_insert (base)
+		  .safe_push ({ type, loop });
+	    }
+	}
+    }
+}
+
+/* STMT may not be executed in every iteration.  If it only loads a member of
+   a structure, return the outermost loop where every iteration accesses the
+   same structure, so that the load can't trap before it.  Otherwise return
+   null.  */
+
+static class loop *
+nontrapping_load_loop (gimple *stmt)
+{
+  if (!always_accessed_structs || !gimple_assign_load_p (stmt))
+    return NULL;
+  tree type;
+  tree base = pointed_to_struct (gimple_assign_rhs1 (stmt), &type);
+  if (!base)
+    return NULL;
+  vec<always_accessed> *accesses = always_accessed_structs->get (base);
+  if (!accesses)
+    return NULL;
+
+  class loop *loop = gimple_bb (stmt)->loop_father;
+  class loop *outermost = NULL;
+  for (const always_accessed &access : *accesses)
+    if (access.type == type
+	&& (access.loop == loop || flow_loop_nested_p (access.loop, loop))
+	&& (!outermost || flow_loop_nested_p (access.loop, outermost)))
+      outermost = access.loop;
+  return outermost;
+}
+
 /* Determine the outermost loops in that statements in basic block BB are
    invariant, and record them to the LIM_DATA associated with the
    statements.  */
@@ -1147,7 +1237,7 @@ compute_invariantness (basic_block bb)
 	  lim_data = init_lim_data (stmt);
 	lim_data->always_executed_in = outermost;
 
-	if (!determine_max_movement (stmt, false))
+	if (!determine_max_movement (stmt, NULL))
 	  {
 	    lim_data->max_loop = NULL;
 	    continue;
@@ -1224,10 +1314,18 @@ compute_invariantness (basic_block bb)
 	lim_data = init_lim_data (stmt);
       lim_data->always_executed_in = outermost;
 
-      if (maybe_never && pos == MOVE_PRESERVE_EXECUTION)
-	continue;
+      class loop *exec_loop = NULL;
+      if (pos == MOVE_PRESERVE_EXECUTION)
+	{
+	  exec_loop = nontrapping_load_loop (stmt);
+	  if (!maybe_never
+	      && (!exec_loop || flow_loop_nested_p (outermost, exec_loop)))
+	    exec_loop = outermost;
+	  if (!exec_loop)
+	    continue;
+	}
 
-      if (!determine_max_movement (stmt, pos == MOVE_PRESERVE_EXECUTION))
+      if (!determine_max_movement (stmt, exec_loop))
 	{
 	  lim_data->max_loop = NULL;
 	  continue;
@@ -3777,6 +3875,11 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
   /* Fills ALWAYS_EXECUTED_IN information for basic blocks.  */
   fill_always_executed_in ();
 
+  /* A load outside the loop needs a register in the whole loop, and that
+     tends to make the function larger.  */
+  if (param_lim_speculative_member_loads && !optimize_function_for_size_p (fun))
+    find_always_accessed_structs ();
+
   /* Pre-compute coldest outermost loop and nearest hotter loop of each loop.
    */
   class loop *loop;
@@ -3794,6 +3897,14 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
      invariant and cost for computing the invariant.  */
   for (int i = 0; i < n; ++i)
     compute_invariantness (BASIC_BLOCK_FOR_FN (fun, rpo[i]));
+
+  if (always_accessed_structs)
+    {
+      for (auto entry : *always_accessed_structs)
+	entry.second.release ();
+      delete always_accessed_structs;
+      always_accessed_structs = NULL;
+    }
 
   /* Execute store motion.  Force the necessary invariants to be moved
      out of the loops as well.  */
