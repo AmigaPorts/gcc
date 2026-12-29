@@ -818,7 +818,7 @@ ext_dce_process_uses (rtx_insn *insn, rtx obj,
 	{
 	  const_rtx dst = SET_DEST (x);
 	  rtx src = SET_SRC (x);
-	  const_rtx y;
+	  rtx y;
 	  unsigned HOST_WIDE_INT bit = 0;
 
 	  /* The code of the RHS of a SET.  */
@@ -1077,6 +1077,11 @@ ext_dce_process_uses (rtx_insn *insn, rtx obj,
 	      /* These are leaf nodes, no need to iterate down into them.  */
 	      if (REG_P (y) || CONSTANT_P (y))
 		iter.skip_subrtxes ();
+	      /* Do not let the iterator see a REG that X sets: it would take
+		 that for a use, and in a loop the register would then keep
+		 itself live.  SRC is pc_rtx when only Y is left.  */
+	      else if (REG_P (SET_DEST (x)))
+		iter.substitute (src == pc_rtx ? y : SET_SRC (x));
 	    }
 	}
       /* If we are reading the low part of a SUBREG, then we can
