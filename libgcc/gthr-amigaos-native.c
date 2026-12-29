@@ -78,20 +78,40 @@ typedef struct
 /******************************************************************************/
 
 static struct ExecIFace *iexec = 0;
-static struct DOSIFace *idos = 0;
-static struct Library *DOSBase;
 
 static __gthread_once_t libs_once = __GTHREAD_ONCE_INIT;
 
 /**
- * The init function to open all necessary libs.
+ * Cache the main Exec interface.
  */
 static void init_libs(void)
 {
   struct ExecBase *SysBase = *(struct ExecBase **)4;
   iexec = (struct ExecIFace *)SysBase->MainInterface;
-  DOSBase = iexec->OpenLibrary("dos.library", 0);
-  idos = (struct DOSIFace *)iexec->GetInterface(DOSBase, "main", 1, NULL);
+}
+
+/* Only process creation and blocking waits need DOS.  Keep the reference
+   local to the operation, since a later destructor can still use threads.  */
+static struct DOSIFace *
+open_dos (void)
+{
+  struct Library *base = iexec->OpenLibrary ("dos.library", 0);
+  if (!base)
+    return NULL;
+
+  struct DOSIFace *dos = (struct DOSIFace *)
+    iexec->GetInterface (base, "main", 1, NULL);
+  if (!dos)
+    iexec->CloseLibrary (base);
+  return dos;
+}
+
+static void
+close_dos (struct DOSIFace *dos)
+{
+  struct Library *base = dos->Data.LibBase;
+  iexec->DropInterface ((struct Interface *) dos);
+  iexec->CloseLibrary (base);
 }
 
 /******************************************************************************/
@@ -561,21 +581,26 @@ __gthread_mutex_timedlock (__gthread_mutex_t *__mutex,
 			   const __gthread_time_t *abs_timeout)
 {
   struct timeval now;
+  struct DOSIFace *idos = NULL;
+  int err = 0;
 
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
-
-  for (;;)
+  while (__gthread_mutex_trylock (__mutex))
     {
-      if (!__gthread_mutex_trylock (__mutex))
-	return 0;
       gettimeofday (&now, 0);
       if (now.tv_sec > abs_timeout->seconds
 	  || (now.tv_sec == abs_timeout->seconds
 	      && now.tv_usec * 1000L >= abs_timeout->nanoseconds))
-	return ETIMEDOUT;
+	{
+	  err = ETIMEDOUT;
+	  break;
+	}
+      if (!idos && !(idos = open_dos ()))
+	return EAGAIN;
       idos->Delay (1);
     }
+  if (idos)
+    close_dos (idos);
+  return err;
 }
 
 int
@@ -781,6 +806,12 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
   threadentry->args = args;
   __asm__ ("mr %0,2\n\tmr %1,13" : "=r" (threadentry->r2), "=r" (threadentry->r13));
 
+  struct DOSIFace *idos = open_dos ();
+  if (!idos)
+    {
+      iexec->FreeVec (threadentry);
+      return EAGAIN;
+    }
   threadentry->process = idos->CreateNewProcTags (
                 NP_Entry, __gthread_entry,
                 NP_Child, TRUE,
@@ -792,6 +823,7 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
                 NP_CloseOutput, FALSE,
                 NP_CloseError, FALSE,
                 TAG_DONE);
+  close_dos (idos);
 
   if (!threadentry->process)
     {
@@ -863,8 +895,20 @@ __gthread_join (__gthread_t thread, void **value_ptr)
   if (err)
     return err;
 
-  while (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
-    idos->Delay (1);
+  if (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
+    {
+      struct DOSIFace *idos = open_dos ();
+      if (!idos)
+	{
+	  iexec->ObtainSemaphore (&threadstore->sem);
+	  thr->joiner_task = NULL;
+	  iexec->ReleaseSemaphore (&threadstore->sem);
+	  return EAGAIN;
+	}
+      while (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
+	idos->Delay (1);
+      close_dos (idos);
+    }
 
   if (value_ptr)
     *value_ptr = thr->result;
