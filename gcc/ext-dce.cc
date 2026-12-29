@@ -23,6 +23,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "backend.h"
 #include "rtl.h"
 #include "tree.h"
+#include "predict.h"
 #include "memmodel.h"
 #include "insn-config.h"
 #include "emit-rtl.h"
@@ -45,6 +46,9 @@ static bitmap all_blocks;
 static bitmap livenow;
 static bitmap changed_pseudos;
 static bool modify;
+
+/* Insns that extend a value from memory whose upper bits are dead.  */
+static vec<rtx_insn *> dead_extended_loads;
 
 /* We consider four bit groups for liveness:
    bit 0..7   (least significant byte)
@@ -471,6 +475,13 @@ ext_dce_try_optimize_extension (rtx_insn *insn, rtx set)
   rtx src = SET_SRC (set);
   rtx inner = XEXP (src, 0);
 
+  /* A load needs a new insn; do that when the walk is complete.  */
+  if (MEM_P (inner))
+    {
+      dead_extended_loads.safe_push (insn);
+      return;
+    }
+
   /* Avoid (subreg (mem)) and other constructs which may be valid RTL, but
      not useful for this optimization.  */
   if (!(REG_P (inner) || (SUBREG_P (inner) && REG_P (SUBREG_REG (inner)))))
@@ -531,6 +542,71 @@ ext_dce_try_optimize_extension (rtx_insn *insn, rtx set)
       if (dump_file)
 	fprintf (dump_file, "Unable to generate valid SUBREG expression.\n");
     }
+}
+
+/* The upper bits that the insns in DEAD_EXTENDED_LOADS set are dead.  Where
+   an extending load costs more than a plain one, as on targets that clear
+   the register first or extend it afterwards, load into a new pseudo in the
+   narrow mode and use a paradoxical SUBREG of it.  */
+
+static void
+ext_dce_narrow_loads (void)
+{
+  for (rtx_insn *insn : dead_extended_loads)
+    {
+      /* The extension may be one of several sets.  */
+      rtx set = single_set (insn);
+      if (!set
+	  || !REG_P (SET_DEST (set))
+	  || (GET_CODE (SET_SRC (set)) != ZERO_EXTEND
+	      && GET_CODE (SET_SRC (set)) != SIGN_EXTEND)
+	  || !MEM_P (XEXP (SET_SRC (set), 0)))
+	continue;
+
+      rtx src = SET_SRC (set);
+      rtx mem = XEXP (src, 0);
+      machine_mode mode = GET_MODE (src);
+      scalar_int_mode inner_mode;
+      if (!is_a <scalar_int_mode> (GET_MODE (mem), &inner_mode)
+	  || GET_MODE_SIZE (mode).to_constant () > UNITS_PER_WORD
+	  || load_extend_op (inner_mode) != UNKNOWN
+	  || side_effects_p (mem)
+	  || !can_create_pseudo_p ()
+	  || insn_could_throw_p (insn))
+	continue;
+
+      rtx reg = gen_reg_rtx (inner_mode);
+      start_sequence ();
+      rtx_insn *load = emit_move_insn (reg, mem);
+      rtx_insn *seq = end_sequence ();
+
+      /* A cost of zero is unknown.  */
+      bool speed = optimize_bb_for_speed_p (BLOCK_FOR_INSN (insn));
+      int load_cost = NEXT_INSN (seq) ? 0 : insn_cost (load, speed);
+      if (dump_file)
+	fprintf (dump_file, "Extending load %d costs %d, a plain one %d.\n",
+		 INSN_UID (insn), insn_cost (insn, speed), load_cost);
+      if (load_cost == 0 || insn_cost (insn, speed) <= load_cost)
+	continue;
+
+      if (!dbg_cnt (::ext_dce))
+	continue;
+
+      rtx low = simplify_gen_subreg (mode, reg, inner_mode, 0);
+      if (!low || !validate_change (insn, &SET_SRC (set), low, false))
+	continue;
+
+      emit_insn_before (seq, insn);
+      remove_reg_equal_equiv_notes (insn, false);
+      bitmap_set_bit (changed_pseudos, REGNO (SET_DEST (set)));
+
+      if (dump_file)
+	{
+	  fprintf (dump_file, "Narrowed the load of:\n");
+	  dump_insn_slim (dump_file, insn);
+	}
+    }
+  dead_extended_loads.release ();
 }
 
 /* Some operators imply that their second operand is fully live,
@@ -1388,6 +1464,7 @@ ext_dce_execute (void)
     }
   while (modify);
 
+  ext_dce_narrow_loads ();
   reset_subreg_promoted_p ();
 
   ext_dce_finish ();
