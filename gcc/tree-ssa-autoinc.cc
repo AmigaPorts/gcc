@@ -201,30 +201,11 @@ after_point_p (gimple *stmt, basic_block bb, gimple *point)
   return dominated_by_p (CDI_DOMINATORS, bb, gimple_bb (point));
 }
 
-/* Reset the debug statements that use NAME but do not always have POINT before
-   them: they can't have a use before the definition.  */
-
-static void
-reset_early_debug_uses (tree name, gimple *point)
-{
-  auto_vec<gimple *> stmts;
-  imm_use_iterator iter;
-  use_operand_p use_p;
-  FOR_EACH_IMM_USE_FAST (use_p, iter, name)
-    if (gimple_debug_bind_p (USE_STMT (use_p)))
-      stmts.safe_push (USE_STMT (use_p));
-  for (gimple *stmt : stmts)
-    if (!after_point_p (stmt, gimple_bb (stmt), point))
-      {
-	gimple_debug_bind_reset_value (stmt);
-	update_stmt (stmt);
-      }
-}
-
 /* Move STMT, which defines NAME, behind TO, or in front of it if BEFORE_P.
-   The debug statements that use NAME must be behind TO.  gsi_remove would
-   replace NAME there by what STMT computes.  That is wrong for a load if the
-   memory has changed since, and NAME is still available.  */
+   In debug statements gsi_remove replaces NAME by what STMT computes.  That
+   is right for those that do not have TO before them, where NAME is not
+   available any more.  Behind TO it would be wrong for a load if the memory
+   has changed since, so they keep NAME.  */
 
 static void
 move_definition (gimple *stmt, tree name, gimple *to, bool before_p)
@@ -233,9 +214,12 @@ move_definition (gimple *stmt, tree name, gimple *to, bool before_p)
   imm_use_iterator iter;
   use_operand_p use_p;
   FOR_EACH_IMM_USE_FAST (use_p, iter, name)
-    if (gimple_debug_bind_p (USE_STMT (use_p)))
-      values.safe_push ({ USE_STMT (use_p),
-			  gimple_debug_bind_get_value (USE_STMT (use_p)) });
+    {
+      gimple *use = USE_STMT (use_p);
+      if (gimple_debug_bind_p (use)
+	  && after_point_p (use, gimple_bb (use), to))
+	values.safe_push ({ use, gimple_debug_bind_get_value (use) });
+    }
   for (const auto &value : values)
     {
       gimple_debug_bind_reset_value (value.first);
@@ -256,28 +240,26 @@ move_definition (gimple *stmt, tree name, gimple *to, bool before_p)
     }
 }
 
-/* Remove the conversion CAST, which only debug statements use.  They convert
-   the operand themselves then: a debug temporary in the place of CAST could
-   be in front of the increment.  */
+/* Let debug statements that use the result of the conversion CAST convert its
+   operand themselves, so that CAST can be removed.  gsi_remove could put a
+   debug temporary in the place of CAST, which can be in front of the
+   increment that CAST uses.  */
 
 static void
-remove_cast (gimple *cast)
+convert_in_debug_uses (gimple *cast)
 {
   tree name = gimple_assign_lhs (cast);
   imm_use_iterator iter;
   use_operand_p use_p;
   gimple *stmt;
   FOR_EACH_IMM_USE_STMT (stmt, iter, name)
-    {
-      gcc_checking_assert (gimple_debug_bind_p (stmt));
-      FOR_EACH_IMM_USE_ON_STMT (use_p, iter)
-	SET_USE (use_p, build1 (NOP_EXPR, TREE_TYPE (name),
-				gimple_assign_rhs1 (cast)));
-      update_stmt (stmt);
-    }
-  gimple_stmt_iterator gsi = gsi_for_stmt (cast);
-  gsi_remove (&gsi, true);
-  release_defs (cast);
+    if (gimple_debug_bind_p (stmt))
+      {
+	FOR_EACH_IMM_USE_ON_STMT (use_p, iter)
+	  SET_USE (use_p, build1 (NOP_EXPR, TREE_TYPE (name),
+				  gimple_assign_rhs1 (cast)));
+	update_stmt (stmt);
+      }
 }
 
 /* Return true if the increment of INFO can go behind POINT: the variable must
@@ -380,7 +362,6 @@ sink_modified_load (iv_info *info, const iv_access &store)
 	  fprintf (dump_file, "Moving the load to its modification: ");
 	  print_gimple_stmt (dump_file, load.stmt, 0, TDF_SLIM);
 	}
-      reset_early_debug_uses (lhs, op);
       move_definition (load.stmt, lhs, op, true);
       /* The order in other blocks does not change.  */
       basic_block bb = gimple_bb (op);
@@ -485,10 +466,9 @@ place_increment (iv_info *info, gimple *point)
 
   gimple *position = increment_position (info, point);
 
-  reset_early_debug_uses (info->next, position);
+  /* No access uses the conversions any more when the increment has moved.  */
   for (gimple *cast : info->casts)
-    if (gimple_assign_rhs1 (cast) == info->next)
-      reset_early_debug_uses (gimple_assign_lhs (cast), position);
+    convert_in_debug_uses (cast);
 
   move_definition (info->inc, info->next, position, false);
   gimple_set_uid (info->inc, gimple_uid (position));
@@ -544,7 +524,11 @@ place_increment (iv_info *info, gimple *point)
   /* The conversions that were there have no uses any more, except in debug
      statements.  Those with other uses are not in CASTS.  */
   for (gimple *cast : info->casts)
-    remove_cast (cast);
+    {
+      gimple_stmt_iterator gsi = gsi_for_stmt (cast);
+      gsi_remove (&gsi, true);
+      release_defs (cast);
+    }
 }
 
 /* Return true if the auto-inc-dec pass can combine POINT with the increment
