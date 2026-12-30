@@ -516,6 +516,7 @@ If this is 1, loop invariant motion moves a conditional load of a structure
 member out of a loop if every iteration accesses another member of the same
 structure, because the load can't trap then.  This assumes that a pointer to
 a structure points to memory for all of it.  Members of unions are left alone.
+The default is 1 on AmigaOS and 0 on all other targets.
 It has no effect in functions that are optimized for size, have a volatile
 access or a volatile @code{asm}, or are instrumented by AddressSanitizer,
 HWAddressSanitizer or ThreadSanitizer.

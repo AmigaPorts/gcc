@@ -1,5 +1,6 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -m68000 -fomit-frame-pointer -fdump-tree-lim2-details" } */
+/* { dg-additional-options "--param=lim-speculative-member-loads=1" { target { ! *-*-amigaos* } } } */
 
 /* Every iteration accesses *S, so the loads of the other members can't trap
    and leave the loop, although they are conditional.  */

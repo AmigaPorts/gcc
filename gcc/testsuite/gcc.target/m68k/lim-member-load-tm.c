@@ -1,6 +1,7 @@
 /* { dg-do compile } */
 /* { dg-require-effective-target fgnu_tm } */
 /* { dg-options "-O2 -m68000 -fgnu-tm -fomit-frame-pointer -fdump-tree-lim2-details" } */
+/* { dg-additional-options "--param=lim-speculative-member-loads=1" { target { ! *-*-amigaos* } } } */
 
 /* In a transaction the load must stay behind its condition: another thread
    may store S->step while that is false.  It only moves in the second copy of

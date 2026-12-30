@@ -1,5 +1,6 @@
 /* { dg-do run } */
 /* { dg-options "-O2 -m68000" } */
+/* { dg-additional-options "--param=lim-speculative-member-loads=1" { target { ! *-*-amigaos* } } } */
 
 /* The access in every iteration works with any alignment.  The load behind the
    condition does not: it must stay there, or it is an address error on the
