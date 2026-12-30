@@ -3,7 +3,9 @@
 
 /* The variables before and behind an increment share a register, and a load
    can move behind other statements.  Check where the debugger looks for the
-   values of variables then.  */
+   values of variables then.  Each loop has a pointer with a name of its own:
+   in the call behind the store it is one element before the register, or
+   nowhere, but not in the register.  */
 
 int stop (void);
 int stop2 (void);
@@ -12,16 +14,16 @@ void g (int);
 /* OLD has the value of X behind the store, so it is not in *P there.  */
 
 void
-sink_load (int *p, int k, int n)
+sink_load (int *ptr_load, int k, int n)
 {
   do
     {
-      int x = *p;
+      int x = *ptr_load;
       k = k * 3 + n;
-      *p = x + k;
+      *ptr_load = x + k;
       int old = x;
       g (k);
-      p++;
+      ptr_load++;
     }
   while (--n);
 }
@@ -29,13 +31,13 @@ sink_load (int *p, int k, int n)
 /* The same if BEFORE is the only variable that has the loaded value.  */
 
 void
-single_use (int *p, int n)
+single_use (int *ptr_single, int n)
 {
   do
     {
-      int before = (*p)++;
+      int before = (*ptr_single)++;
       g (n);
-      p++;
+      ptr_single++;
     }
   while (--n);
 }
@@ -63,17 +65,17 @@ direct (int *ptr, int k, int n)
 /* The same with a conversion, which the pass removes.  */
 
 void
-converted (unsigned p, int k, int n)
+converted (unsigned ptr_conv, int k, int n)
 {
   do
     {
-      int *q = (int *) p;
+      int *q = (int *) ptr_conv;
       *q = k;
       if (stop ())
 	return;
       int *conv = q + 1;
       g (k);
-      p += 4;
+      ptr_conv += 4;
     }
   while (--n);
 }
@@ -81,35 +83,36 @@ converted (unsigned p, int k, int n)
 /* The loop is left behind the increment.  */
 
 int
-left_behind (int *p, int k, int n)
+left_behind (int *ptr_behind, int k, int n)
 {
   while (1)
     {
-      *p = k;
+      *ptr_behind = k;
       if (stop ())
 	break;
-      p++;
+      ptr_behind++;
     }
-  int *behind = p;
+  int *behind = ptr_behind;
   g (k);
   g (n);
   return k;
 }
 
-/* The loop is left in front of the increment.  */
+/* The loop is left in front of the increment, the function behind it too.  */
 
 int
-left_in_front (int *p, int k, int n)
+left_in_front (int *ptr_front, int k, int n)
 {
   while (1)
     {
       if (stop ())
 	break;
-      *p = k;
-      g (n);
-      p++;
+      *ptr_front = k;
+      if (stop2 ())
+	return 1;
+      ptr_front++;
     }
-  int *front = p;
+  int *front = ptr_front;
   g (k);
   g (n);
   return k;
@@ -119,7 +122,7 @@ left_in_front (int *p, int k, int n)
    of the function.  */
 
 int
-left_in_front_twice (int *p, int k, int n)
+left_in_front_twice (int *ptr_front2, int k, int n)
 {
   while (1)
     {
@@ -128,12 +131,12 @@ left_in_front_twice (int *p, int k, int n)
       g (n);
       if (stop2 ())
 	break;
-      *p = k;
+      *ptr_front2 = k;
       if (stop ())
 	return 1;
-      p++;
+      ptr_front2++;
     }
-  int *front2 = p;
+  int *front2 = ptr_front2;
   g (k);
   return 0;
 }
@@ -141,7 +144,7 @@ left_in_front_twice (int *p, int k, int n)
 /* The same out of an inner loop and through another block.  */
 
 int
-left_in_front_nested (int *p, int k, int n)
+left_in_front_nested (int *ptr_front3, int k, int n)
 {
   while (1)
     {
@@ -153,33 +156,33 @@ left_in_front_nested (int *p, int k, int n)
 	  }
       if (stop2 ())
 	break;
-      *p = k;
+      *ptr_front3 = k;
       if (stop ())
 	return 1;
-      p++;
+      ptr_front3++;
     }
  out:;
-  int *front3 = p;
+  int *front3 = ptr_front3;
   g (k);
   return 0;
 }
 
 /* The loop is left in front of the increment or behind it, so that nothing
-   has the value for sure.  */
+   has the value behind the loop for sure.  */
 
 int
-left_both (int *p, int k, int n)
+left_both (int *ptr_both, int k, int n)
 {
   while (1)
     {
       if (stop ())
 	break;
-      *p = k;
+      *ptr_both = k;
       if (stop2 ())
 	break;
-      p++;
+      ptr_both++;
     }
-  int *both = p;
+  int *both = ptr_both;
   g (k);
   g (n);
   return k;
@@ -199,3 +202,12 @@ left_both (int *p, int k, int n)
 /* { dg-final { scan-rtl-dump {\(var_location front2 \(reg} "final" } } */
 /* { dg-final { scan-rtl-dump {\(var_location front3 \(reg} "final" } } */
 /* { dg-final { scan-rtl-dump-not {\(var_location both \((reg|plus|mem)} "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr_load \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr_load ).)*\(call_insn } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr_single \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr_single ).)*\(call_insn } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr ).)*\(call_insn } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr_conv \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr_conv ).)*\(call_insn } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr_behind \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr_behind ).)*\(call_insn } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr_front \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr_front ).)*\(call_insn } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr_front2 \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr_front2 ).)*\(call_insn } "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(post_inc:SI \(reg((?!call_insn ).)*\(var_location ptr_front3 \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location ptr_both \(plus:SI \(reg[^()]*\)\s*\(const_int -4 ((?!var_location ptr_both ).)*\(call_insn } "final" } } */
