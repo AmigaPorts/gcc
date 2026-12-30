@@ -1,5 +1,5 @@
 /* { dg-do run } */
-/* { dg-options "-Og" } */
+/* { dg-options "-Og -fwrapv" } */
 
 /* The load of X moves behind other uses of the incremented P in the same
    block, so the increment can't go behind the load any more.  */
