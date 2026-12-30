@@ -3145,6 +3145,14 @@ should be used.  Not defining this hook is equivalent to returning
 @code{NO_REGS} for all inputs.
 @end deftypefn
 
+@deftypefn {Target Hook} poly_int64 TARGET_SPILL_SLOT_SIZE (poly_int64 @var{size})
+This hook returns the size in bytes of the stack slot that LRA allocates
+for spilled pseudos that need @var{size} bytes.  It must not be smaller than
+@var{size}.  A target can use a larger one to keep the slots behind it
+aligned if @code{STACK_SLOT_ALIGNMENT} can't ask for that, because the stack
+itself has a smaller alignment.  The default returns @var{size}.
+@end deftypefn
+
 @deftypefn {Target Hook} bool TARGET_ADDITIONAL_ALLOCNO_CLASS_P (reg_class_t)
 This hook should return @code{true} if given class of registers should
 be an allocno class in any way.  Usually RA uses only one register

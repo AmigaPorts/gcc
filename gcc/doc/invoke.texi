@@ -28600,7 +28600,10 @@ the @option{-m68020} option implies @option{-mbitfield}.
 Pass the arguments of every function on the stack that takes them there by
 its type.  By default, when optimizing, a function that is only called
 directly from the same translation unit takes its first arguments in
-registers @code{d0}, @code{d1}, @code{a0} and @code{a1}.
+registers @code{d0}, @code{d1}, @code{a0} and @code{a1}.  That does not
+apply to a function with a @code{regparm} attribute, even
+@code{regparm (0)}, or if one of these registers is fixed with
+@option{-ffixed-@var{reg}} or used for a global register variable.
 
 @opindex mrtd
 @opindex mno-rtd
