@@ -115,6 +115,55 @@ left_in_front (int *p, int k, int n)
   return k;
 }
 
+/* Both ways out of the loop are in front of the increment, but not that out
+   of the function.  */
+
+int
+left_in_front_twice (int *p, int k, int n)
+{
+  while (1)
+    {
+      if (stop ())
+	break;
+      g (n);
+      if (stop2 ())
+	break;
+      *p = k;
+      if (stop ())
+	return 1;
+      p++;
+    }
+  int *front2 = p;
+  g (k);
+  return 0;
+}
+
+/* The same out of an inner loop and through another block.  */
+
+int
+left_in_front_nested (int *p, int k, int n)
+{
+  while (1)
+    {
+      for (int i = 0; i < k; i++)
+	if (stop ())
+	  {
+	    g (i);
+	    goto out;
+	  }
+      if (stop2 ())
+	break;
+      *p = k;
+      if (stop ())
+	return 1;
+      p++;
+    }
+ out:;
+  int *front3 = p;
+  g (k);
+  return 0;
+}
+
 /* The loop is left in front of the increment or behind it, so that nothing
    has the value for sure.  */
 
@@ -147,4 +196,6 @@ left_both (int *p, int k, int n)
 /* { dg-final { scan-rtl-dump-not {\(var_location conv \(plus} "final" } } */
 /* { dg-final { scan-rtl-dump {\(var_location behind \(plus:SI \(reg[^()]*\)\s*\(const_int -4 } "final" } } */
 /* { dg-final { scan-rtl-dump {\(var_location front \(reg} "final" } } */
-/* { dg-final { scan-rtl-dump-not {\(var_location both \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location front2 \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location front3 \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(var_location both \((reg|plus|mem)} "final" } } */
