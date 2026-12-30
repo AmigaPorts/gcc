@@ -4,8 +4,8 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -fomit-frame-pointer -m68020" } */
 
-unsigned
-crc (const unsigned *t, const unsigned char *p, unsigned c, int n)
+unsigned long
+crc (const unsigned long *t, const unsigned char *p, unsigned long c, long n)
 {
   while (n--)
     c = t[(c ^ *p++) & 255] ^ (c >> 8);
@@ -14,7 +14,7 @@ crc (const unsigned *t, const unsigned char *p, unsigned c, int n)
 
 unsigned short
 crc16 (const unsigned short *t, const unsigned char *p, unsigned short c,
-       int n)
+       long n)
 {
   while (n--)
     c = (c << 8) ^ t[(c >> 8) ^ *p++];

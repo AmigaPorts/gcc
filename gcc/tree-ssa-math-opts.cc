@@ -2722,18 +2722,30 @@ convert_expand_mult_copysign (gimple *stmt, gimple_stmt_iterator *gsi)
 }
 
 /* Return true if OP is the result of an operation other than a load or a
-   conversion.  */
+   conversion.  Look through conversions that do not extend: they can hide
+   such an operation.  */
 
 static bool
 computed_p (tree op)
 {
-  if (TREE_CODE (op) != SSA_NAME)
-    return true;
+  while (TREE_CODE (op) == SSA_NAME)
+    {
+      gimple *def = SSA_NAME_DEF_STMT (op);
+      if (!is_gimple_assign (def) || gimple_assign_single_p (def))
+	return false;
 
-  gimple *def = SSA_NAME_DEF_STMT (op);
-  return (is_gimple_assign (def)
-	  && !gimple_assign_single_p (def)
-	  && !CONVERT_EXPR_CODE_P (gimple_assign_rhs_code (def)));
+      if (!CONVERT_EXPR_CODE_P (gimple_assign_rhs_code (def)))
+	return true;
+
+      tree inner = gimple_assign_rhs1 (def);
+      if (!INTEGRAL_TYPE_P (TREE_TYPE (inner))
+	  || (TYPE_PRECISION (TREE_TYPE (inner))
+	      < TYPE_PRECISION (TREE_TYPE (op))))
+	return false;
+      op = inner;
+    }
+
+  return true;
 }
 
 /* Return true if OP is a value with a variable mask, so that only its range

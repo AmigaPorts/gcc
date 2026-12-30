@@ -3,11 +3,11 @@
 /* { dg-do compile } */
 /* { dg-options "-Os -fomit-frame-pointer -m68000" } */
 
-unsigned
-sum (const unsigned char *t, const unsigned *q, unsigned short mask,
-     unsigned k, int n)
+unsigned long
+sum (const unsigned char *t, const unsigned long *q, unsigned short mask,
+     unsigned long k, long n)
 {
-  unsigned s = 0;
+  unsigned long s = 0;
   while (n--)
     s += t[(*q++ & mask) * 4 + k];
   return s;
