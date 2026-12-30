@@ -50,6 +50,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "gimple-pretty-print.h"
 #include "fold-const.h"
 #include "gimple-iterator.h"
+#include "gimplify.h"
 #include "gimplify-me.h"
 #include "tree-cfg.h"
 #include "tree-dfa.h"
@@ -262,6 +263,65 @@ convert_in_debug_uses (gimple *cast)
       }
 }
 
+/* Return true if every way to BB, which is outside of LOOP, leaves LOOP before
+   POINT.  */
+
+static bool
+left_before_point_p (class loop *loop, basic_block bb, gimple *point)
+{
+  auto_vec<edge> exits = get_loop_exit_edges (loop);
+  for (edge e : exits)
+    if (single_pred_p (e->dest)
+	&& dominated_by_p (CDI_DOMINATORS, bb, e->dest)
+	&& !dominated_by_p (CDI_DOMINATORS, e->src, gimple_bb (point)))
+      return true;
+  return false;
+}
+
+/* Prepare the debug statements that use the variable of INFO for its increment
+   behind POINT.  Both variables usually share a register, so the location of
+   the one before the increment is wrong behind it.  Compute it from the
+   incremented one there.  */
+
+static void
+adjust_debug_uses (iv_info *info, gimple *point)
+{
+  for (tree name : { info->iv, info->next })
+    {
+      imm_use_iterator iter;
+      use_operand_p use_p;
+      gimple *stmt;
+      FOR_EACH_IMM_USE_STMT (stmt, iter, name)
+	{
+	  if (!gimple_debug_bind_p (stmt))
+	    continue;
+	  basic_block bb = gimple_bb (stmt);
+	  if (after_point_p (stmt, bb, point))
+	    {
+	      if (name == info->next)
+		continue;
+	      tree type = TREE_TYPE (name);
+	      tree value
+		= (POINTER_TYPE_P (type)
+		   ? build2 (POINTER_PLUS_EXPR, type, info->next,
+			     size_int (-info->step))
+		   : build2 (PLUS_EXPR, type, info->next,
+			     build_int_cst (type, -info->step)));
+	      FOR_EACH_IMM_USE_ON_STMT (use_p, iter)
+		SET_USE (use_p, unshare_expr (value));
+	    }
+	  /* In the loop the increment is still to come, and behind it too if
+	     the loop was left before.  Otherwise it depends on the way.  */
+	  else if (!flow_bb_inside_loop_p (info->loop, bb)
+		   && !left_before_point_p (info->loop, bb, point))
+	    gimple_debug_bind_reset_value (stmt);
+	  else
+	    continue;
+	  update_stmt (stmt);
+	}
+    }
+}
+
 /* Return true if the increment of INFO can go behind POINT: the variable must
    not be live behind it, and the incremented one is only available there.  */
 
@@ -469,6 +529,7 @@ place_increment (iv_info *info, gimple *point)
   /* No access uses the conversions any more when the increment has moved.  */
   for (gimple *cast : info->casts)
     convert_in_debug_uses (cast);
+  adjust_debug_uses (info, position);
 
   move_definition (info->inc, info->next, position, false);
   gimple_set_uid (info->inc, gimple_uid (position));

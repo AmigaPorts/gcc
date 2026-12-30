@@ -1,11 +1,15 @@
 /* { dg-do compile } */
-/* { dg-options "-Og -g -fdump-tree-autoinc-details" } */
+/* { dg-options "-Og -g -m68000 -fdump-rtl-final" } */
 
-/* The load of X moves to the addition.  OLD has the value of X behind the
-   store, so it must not become *P there.  In front of the load X can only be
-   *P.  */
+/* The variables before and behind an increment share a register, and a load
+   can move behind other statements.  Check where the debugger looks for the
+   values of variables then.  */
 
+int stop (void);
+int stop2 (void);
 void g (int);
+
+/* OLD has the value of X behind the store, so it is not in *P there.  */
 
 void
 sink_load (int *p, int k, int n)
@@ -25,41 +29,122 @@ sink_load (int *p, int k, int n)
 /* The same if BEFORE is the only variable that has the loaded value.  */
 
 void
-single_use (int *r, int n)
+single_use (int *p, int n)
 {
   do
     {
-      int before = (*r)++;
+      int before = (*p)++;
       g (n);
-      r++;
+      p++;
     }
   while (--n);
 }
 
-/* The increment of Q moves in front of the way out, and Q is still the
-   incremented variable behind it.  */
+/* The increment of PTR moves behind the store.  HERE is PTR from before it,
+   and AFTER and PTR at the end of the loop are the incremented one.  */
+
+void
+direct (int *ptr, int k, int n)
+{
+  do
+    {
+      *ptr = k;
+      if (stop ())
+	return;
+      int *here = ptr;
+      g (k);
+      int *after = ptr + 1;
+      g (n);
+      ptr++;
+    }
+  while (--n);
+}
+
+/* The same with a conversion, which the pass removes.  */
+
+void
+converted (unsigned p, int k, int n)
+{
+  do
+    {
+      int *q = (int *) p;
+      *q = k;
+      if (stop ())
+	return;
+      int *conv = q + 1;
+      g (k);
+      p += 4;
+    }
+  while (--n);
+}
+
+/* The loop is left behind the increment.  */
 
 int
-move_increment (int *q, int n)
+left_behind (int *p, int k, int n)
 {
-  int sum = 0;
-  do
+  while (1)
     {
-      sum += *q;
-      g (sum);
-      if (sum == n)
+      *p = k;
+      if (stop ())
 	break;
-      q++;
-      g (n);
+      p++;
     }
-  while (--n);
-  return sum;
+  int *behind = p;
+  g (k);
+  g (n);
+  return k;
 }
 
-/* { dg-final { scan-tree-dump "Moving the load to its modification: x_" "autoinc" } } */
-/* { dg-final { scan-tree-dump "Placing q_" "autoinc" } } */
-/* { dg-final { scan-tree-dump "DEBUG x => \\*p_" "autoinc" } } */
-/* { dg-final { scan-tree-dump "DEBUG old => x_\[0-9\]+\n" "autoinc" } } */
-/* { dg-final { scan-tree-dump-not "DEBUG old => \[^x\]" "autoinc" } } */
-/* { dg-final { scan-tree-dump "DEBUG before => _\[0-9\]+\n" "autoinc" } } */
-/* { dg-final { scan-tree-dump-not "DEBUG q => q_\[0-9\]+ \\+" "autoinc" } } */
+/* The loop is left in front of the increment.  */
+
+int
+left_in_front (int *p, int k, int n)
+{
+  while (1)
+    {
+      if (stop ())
+	break;
+      *p = k;
+      g (n);
+      p++;
+    }
+  int *front = p;
+  g (k);
+  g (n);
+  return k;
+}
+
+/* The loop is left in front of the increment or behind it, so that nothing
+   has the value for sure.  */
+
+int
+left_both (int *p, int k, int n)
+{
+  while (1)
+    {
+      if (stop ())
+	break;
+      *p = k;
+      if (stop2 ())
+	break;
+      p++;
+    }
+  int *both = p;
+  g (k);
+  g (n);
+  return k;
+}
+
+/* { dg-final { scan-rtl-dump-not {\(var_location old \(mem} "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(var_location before \(mem} "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location here \(plus:SI \(reg[^()]*\)\s*\(const_int -4 } "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(var_location here \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location after \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(var_location after \(plus} "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(var_location ptr \(plus:SI \(reg[^()]*\)\s*\(const_int 4 } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location conv \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(var_location conv \(plus} "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location behind \(plus:SI \(reg[^()]*\)\s*\(const_int -4 } "final" } } */
+/* { dg-final { scan-rtl-dump {\(var_location front \(reg} "final" } } */
+/* { dg-final { scan-rtl-dump-not {\(var_location both \(reg} "final" } } */
