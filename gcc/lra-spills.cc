@@ -146,12 +146,7 @@ assign_mem_slot (int i)
   x = slots[slot_num].mem;
   if (!x)
     {
-      /* A slot smaller than a word would misalign the words behind it if the
-	 stack has no larger alignment.  */
-      poly_int64 size = slots[slot_num].size;
-      if (known_lt (size, UNITS_PER_WORD)
-	  && PREFERRED_STACK_BOUNDARY < BITS_PER_WORD)
-	size = UNITS_PER_WORD;
+      poly_int64 size = targetm.spill_slot_size (slots[slot_num].size);
       x = assign_stack_local (BLKmode, size, slots[slot_num].align);
       slots[slot_num].mem = x;
     }

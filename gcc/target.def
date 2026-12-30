@@ -5927,6 +5927,17 @@ should be used.  Not defining this hook is equivalent to returning\n\
  reg_class_t, (reg_class_t, machine_mode),
  NULL)
 
+/* Determine the size of the stack slot for spilled pseudos.  */
+DEFHOOK
+(spill_slot_size,
+ "This hook returns the size in bytes of the stack slot that LRA allocates\n\
+for spilled pseudos that need @var{size} bytes.  It must not be smaller than\n\
+@var{size}.  A target can use a larger one to keep the slots behind it\n\
+aligned if @code{STACK_SLOT_ALIGNMENT} can't ask for that, because the stack\n\
+itself has a smaller alignment.  The default returns @var{size}.",
+ poly_int64, (poly_int64 size),
+ default_spill_slot_size)
+
 /* Determine an additional allocno class.  */
 DEFHOOK
 (additional_allocno_class_p,

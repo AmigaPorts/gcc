@@ -19,5 +19,5 @@ call_add (void)
   return add (x, y) + add (y, x);
 }
 
-/* { dg-final { scan-assembler-not {_[xy],-\(sp\)} } } */
-/* { dg-final { scan-assembler-not {[0-9]\(sp\)} } } */
+/* { dg-final { scan-assembler-not {\s_?[xy],-\(%?sp\)} } } */
+/* { dg-final { scan-assembler-not {[0-9]\(%?sp\)|\([0-9]+,%?sp\)} } } */

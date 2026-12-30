@@ -1342,6 +1342,14 @@ default_register_priority (int hard_regno ATTRIBUTE_UNUSED)
   return 0;
 }
 
+/* The default implementation of TARGET_SPILL_SLOT_SIZE.  */
+
+poly_int64
+default_spill_slot_size (poly_int64 size)
+{
+  return size;
+}
+
 extern bool
 default_register_usage_leveling_p (void)
 {

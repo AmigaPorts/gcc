@@ -26,6 +26,6 @@ f (int *p, short w, short h)
   return s + a + b + c + d + e + i + j + k + l + m + n + o;
 }
 
-/* { dg-final { scan-assembler {\.l [^\n]*[0-9]\(sp\)} } } */
-/* { dg-final { scan-assembler-not {\.l ([^\n]*[^0-9])?([0-9]*[02468])?[26]\(sp\)} } } */
-/* { dg-final { scan-assembler-not {\.l ([^\n]*[^0-9])?[0-9]*[13579][048]\(sp\)} } } */
+/* { dg-final { scan-assembler {\.l [^\n]*[0-9]\(%?sp\)} } } */
+/* { dg-final { scan-assembler-not {\.l ([^\n]*[^0-9])?([0-9]*[02468])?[26]\(%?sp\)} } } */
+/* { dg-final { scan-assembler-not {\.l ([^\n]*[^0-9])?[0-9]*[13579][048]\(%?sp\)} } } */

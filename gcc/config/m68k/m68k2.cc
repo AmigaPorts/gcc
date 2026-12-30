@@ -333,6 +333,36 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 #endif
 }
 
+/* The attribute that m68k_note_fixed_arg_regs gives a function.  The space
+   keeps it apart from those that a program can use.  */
+#define FIXED_ARG_REGS_ATTR "m68k fixed arg regs"
+
+/* Return true if -ffixed-REG or a global register variable takes one of the
+   registers that m68k_local_regparm_p would use for arguments.  */
+
+static bool
+m68k_fixed_arg_regs_p (void)
+{
+  return (fixed_regs[D0_REG] || fixed_regs[D0_REG + 1]
+	  || fixed_regs[A0_REG] || fixed_regs[A1_REG]);
+}
+
+/* Remember for the link-time optimization whether an argument register is
+   fixed where DECL is defined.  There FIXED_REGS can't tell: a partition only
+   has the global register variables that its own functions use, and only once
+   it has compiled the first of them, so that a caller and the function could
+   get different answers.  */
+
+void
+m68k_note_fixed_arg_regs (tree decl)
+{
+  if (!in_lto_p
+      && m68k_fixed_arg_regs_p ()
+      && !lookup_attribute (FIXED_ARG_REGS_ATTR, DECL_ATTRIBUTES (decl)))
+    DECL_ATTRIBUTES (decl) = tree_cons (get_identifier (FIXED_ARG_REGS_ATTR),
+					NULL_TREE, DECL_ATTRIBUTES (decl));
+}
+
 /* Return true if DECL is a function that only this translation unit calls,
    and only directly, so that it can take its arguments in registers without
    an attribute or option for that.  The caller and the function must get the
@@ -353,11 +383,21 @@ m68k_local_regparm_p (tree decl)
       || profile_flag)
     return false;
 
+  /* Outside of link-time optimization all global register variables are known
+     before the first function is compiled.  */
+  if (in_lto_p
+      ? lookup_attribute (FIXED_ARG_REGS_ATTR,
+			  DECL_ATTRIBUTES (node->decl)) != NULL_TREE
+      : m68k_fixed_arg_regs_p ())
+    return false;
+
+  /* An explicit regparm (0) keeps the arguments on the stack, too.  */
   tree fntype = TREE_TYPE (node->decl);
   return (prototype_p (fntype)
 	  && !stdarg_p (fntype)
 	  && !DECL_STATIC_CHAIN (node->decl)
 	  && !m68k_explicit_regs_p (fntype)
+	  && !lookup_attribute ("regparm", TYPE_ATTRIBUTES (fntype))
 	  && !lookup_attribute ("stkparm", TYPE_ATTRIBUTES (fntype)));
 }
 

@@ -23,6 +23,6 @@ call_add (void)
   add (y, x, 1);
 }
 
-/* { dg-final { scan-assembler-times {move\.l _[xy],-\(sp\)} 4 } } */
-/* { dg-final { scan-assembler-not {_i,-\(sp\)} } } */
+/* { dg-final { scan-assembler-times {move\.l _?[xy],-\(%?sp\)} 4 } } */
+/* { dg-final { scan-assembler-not {\s_?i,-\(%?sp\)} } } */
 /* { dg-final { scan-assembler-not {fmovem} } } */

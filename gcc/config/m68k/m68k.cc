@@ -516,8 +516,12 @@ TARGET_GNU_ATTRIBUTES (m68k_attribute_table,
 #undef TARGET_DOCUMENTATION_NAME
 #define TARGET_DOCUMENTATION_NAME "m68k"
 
+static poly_int64 m68k_spill_slot_size (poly_int64);
 static void m68k_analyze_ipa_call_saves (cgraph_node *);
 static unsigned m68k_ipa_call_save_cost (unsigned, unsigned, unsigned);
+
+#undef TARGET_SPILL_SLOT_SIZE
+#define TARGET_SPILL_SLOT_SIZE m68k_spill_slot_size
 
 #undef TARGET_ANALYZE_IPA_CALL_SAVES
 #define TARGET_ANALYZE_IPA_CALL_SAVES m68k_analyze_ipa_call_saves
@@ -1705,6 +1709,9 @@ m68k_stmt_libcall_p (gimple *stmt)
 static void
 m68k_analyze_ipa_call_saves (cgraph_node *node)
 {
+  /* With -flto this sees every function before it is streamed.  */
+  m68k_note_fixed_arg_regs (node->decl);
+
   if (TARGET_COLDFIRE || !m68k_ipa_callback_saves
       || m68k_get_function_kind (node->decl) != m68k_fk_normal_function)
     return;
@@ -8726,6 +8733,22 @@ static bool
 m68k_use_lra_p ()
 {
   return m68k_lra_p;
+}
+
+/* Implement TARGET_SPILL_SLOT_SIZE.  A slot for a long is only aligned to 16
+   bits unless -malign-int is used and the stack allows for more, whatever the
+   preferred alignment of the stack.  A smaller slot in front of it would put
+   it at an address that is not a multiple of 4, which costs time on a 32-bit
+   bus.  */
+
+static poly_int64
+m68k_spill_slot_size (poly_int64 size)
+{
+  if (known_lt (size, UNITS_PER_WORD)
+      && MIN (spill_slot_alignment (word_mode),
+	      MAX_SUPPORTED_STACK_ALIGNMENT) < BITS_PER_WORD)
+    return UNITS_PER_WORD;
+  return size;
 }
 
 
