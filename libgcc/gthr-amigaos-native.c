@@ -1166,13 +1166,20 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
 /* SIGF_SINGLE can wake a task without a notification.  Always withdraw
    its entry before returning, even if a timer and a signal arrived
    together.  The caller may immediately wait on a different condition.  */
-static void
-__gthread_cond_wait_finish (threadentry_t *thr, __gthread_mutex_t *mutex)
+static int
+__gthread_cond_wait_finish (threadentry_t *thr, __gthread_mutex_t *mutex,
+			    int timer_fired)
 {
+  int err;
+
   iexec->ObtainSemaphore (&threadstore->sem);
+  /* A notifier that already removed the waiter wins a concurrent timer.
+     A stray SIGF_SINGLE alone is a spurious wake, not a timeout.  */
+  err = timer_fired && thr->cond_wait_link ? ETIMEDOUT : 0;
   __gthread_remove_thread_from_cond_wait_list (thr);
   iexec->ReleaseSemaphore (&threadstore->sem);
   __gthread_mutex_lock (mutex);
+  return err;
 }
 
 int
@@ -1189,8 +1196,7 @@ __gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
   /* Wait for a signal */
   while (!(iexec->Wait (SIGF_SINGLE) & SIGF_SINGLE));
 
-  __gthread_cond_wait_finish (self_thr, mutex);
-  return 0;
+  return __gthread_cond_wait_finish (self_thr, mutex, 0);
 }
 
 int
@@ -1200,7 +1206,7 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
 {
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
   threadentry_t *self_thr;
-  uint32_t timer_mask;
+  uint32_t timer_mask, signals;
   struct timeval tv_now;
   int borrow = 0;
   int err;
@@ -1241,14 +1247,14 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
    * some docs we should not wait on other signals when using SIGF_SINGLE,
    * but we do it nonetheless.  */
   timer_mask = 1UL << self_thr->timer_port->mp_SigBit;
-  iexec->Wait (SIGF_SINGLE | timer_mask);
+  signals = iexec->Wait (SIGF_SINGLE | timer_mask);
 
   if (!(iexec->CheckIO (&self_thr->timer_io->Request)))
     iexec->AbortIO (&self_thr->timer_io->Request);
   iexec->WaitIO (&self_thr->timer_io->Request);
 
-  __gthread_cond_wait_finish (self_thr, mutex);
-  return err;
+  return __gthread_cond_wait_finish (self_thr, mutex,
+				     (signals & timer_mask) != 0);
 }
 
 int
