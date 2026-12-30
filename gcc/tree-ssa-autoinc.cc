@@ -348,7 +348,7 @@ uses_allow_point_p (iv_info *info, gimple *point)
 
 /* Return true if ACCESS can take the increment: it has the size of the step,
    uses the variable without an offset and happens in every iteration that
-   goes on.  */
+   goes on.  A clobber can't, because there is no instruction for it.  */
 
 static bool
 autoinc_access_p (iv_info *info, const iv_access &access)
@@ -358,7 +358,8 @@ autoinc_access_p (iv_info *info, const iv_access &access)
 	      : gimple_assign_rhs1 (access.stmt));
   basic_block bb = gimple_bb (access.stmt);
   machine_mode mode = TYPE_MODE (TREE_TYPE (ref));
-  return (access.offset == 0
+  return (!gimple_clobber_p (access.stmt)
+	  && access.offset == 0
 	  && ref == access.mem
 	  && mode != BLKmode
 	  && known_eq (GET_MODE_SIZE (mode), info->step)
