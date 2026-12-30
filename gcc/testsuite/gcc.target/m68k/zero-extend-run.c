@@ -4,65 +4,65 @@
 
 #define NOIPA __attribute__ ((noipa))
 
-NOIPA unsigned
-chase (const unsigned short *p, unsigned i, int n)
+NOIPA unsigned long
+chase (const unsigned short *p, unsigned long i, long n)
 {
   while (n--)
     i = p[i];
   return i;
 }
 
-NOIPA unsigned
-chaseb (const unsigned char *p, unsigned i, int n)
+NOIPA unsigned long
+chaseb (const unsigned char *p, unsigned long i, long n)
 {
   while (n--)
     i = p[i];
   return i;
 }
 
-NOIPA unsigned
-sum (const unsigned short *p, const unsigned char *q, int n)
+NOIPA unsigned long
+sum (const unsigned short *p, const unsigned char *q, long n)
 {
-  unsigned s = 0;
+  unsigned long s = 0;
   while (n--)
-    s += (unsigned) *p++ * 65537u + *q++;
+    s += (unsigned long) *p++ * 65537ul + *q++;
   return s;
 }
 
-NOIPA unsigned
-sumdown (const unsigned short *p, const unsigned char *q, int n)
+NOIPA unsigned long
+sumdown (const unsigned short *p, const unsigned char *q, long n)
 {
-  unsigned s = 0;
+  unsigned long s = 0;
   while (n--)
     s = s * 3 + *--p + *--q;
   return s;
 }
 
-NOIPA unsigned
+NOIPA unsigned long
 vol (volatile unsigned short *p, volatile unsigned char *q)
 {
-  unsigned a = *p, b = *q;
+  unsigned long a = *p, b = *q;
   return a << 16 | b;
 }
 
-NOIPA unsigned
-in_place (unsigned x)
+NOIPA unsigned long
+in_place (unsigned long x)
 {
   return (x >> 3) & 0xffff;
 }
 
-NOIPA unsigned
-flags (unsigned x, unsigned y, unsigned *r)
+NOIPA unsigned long
+flags (unsigned long x, unsigned long y, unsigned long *r)
 {
   x = (x ^ y) & 0xffff;
   *r = x;
   return x ? 1 : 2;
 }
 
-NOIPA int
-sign (unsigned x, unsigned y, int *r)
+NOIPA long
+sign (unsigned long x, unsigned long y, long *r)
 {
-  int z = (x ^ y) & 0xffff;
+  long z = (x ^ y) & 0xffff;
   *r = z;
   return z > 0 ? 3 : z < 0 ? 4 : 5;
 }
@@ -74,16 +74,17 @@ main (void)
   static const unsigned char q[] = { 4, 2, 0, 1, 3, 0xff };
   unsigned short v = 0x8001;
   unsigned char w = 0x80;
-  unsigned r;
-  int s;
+  unsigned long r;
+  long s;
 
   if (chase (p, 4, 1) != 2 || chase (p, 4, 4) != 3 || chase (p, 4, 5) != 0xffff)
     __builtin_abort ();
   if (chaseb (q, 0, 3) != 1 || chaseb (q, 5, 1) != 0xff)
     __builtin_abort ();
-  if (sum (p, q, 5) != 0x00060005u + 10)
+  if (sum (p, q, 5) != 0x00060005ul + 10)
     __builtin_abort ();
-  if (sumdown (p + 5, q + 5, 5) != ((((5u * 3 + 0x10000) * 3 + 1) * 3 + 2) * 3 + 7))
+  if (sumdown (p + 5, q + 5, 5)
+      != ((((5ul * 3 + 0x10000) * 3 + 1) * 3 + 2) * 3 + 7))
     __builtin_abort ();
   if (vol (&v, &w) != 0x80010080)
     __builtin_abort ();
