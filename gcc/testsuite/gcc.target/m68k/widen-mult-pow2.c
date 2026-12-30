@@ -5,7 +5,7 @@
    extend I again.  */
 
 unsigned short
-load (const unsigned short *p, unsigned i, unsigned short mask)
+load (const unsigned short *p, unsigned long i, unsigned short mask)
 {
   return p[i & mask];
 }
@@ -21,7 +21,7 @@ twice (unsigned short a)
 /* Two small values still make a widening multiplication.  */
 
 unsigned long
-times (unsigned i, unsigned j)
+times (unsigned long i, unsigned long j)
 {
   if (i > 65535 || j > 65535)
     __builtin_unreachable ();
@@ -31,7 +31,7 @@ times (unsigned i, unsigned j)
 /* And so does a constant that is not a power of two.  */
 
 unsigned long
-other (unsigned i)
+other (unsigned long i)
 {
   if (i > 65535)
     __builtin_unreachable ();

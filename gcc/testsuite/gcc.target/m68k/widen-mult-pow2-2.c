@@ -4,7 +4,7 @@
 /* The truncation of a widening multiplication replaces the mask.  */
 
 unsigned short
-masked (const unsigned short *t, unsigned x)
+masked (const unsigned short *t, unsigned long x)
 {
   x = x * 5 + 1;
   return t[x & 0xffff] ^ x;
