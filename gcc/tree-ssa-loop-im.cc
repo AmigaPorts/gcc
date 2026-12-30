@@ -48,6 +48,9 @@ along with GCC; see the file COPYING3.  If not see
 #include "tree-dfa.h"
 #include "tree-ssa.h"
 #include "dbgcnt.h"
+#include "stringpool.h"
+#include "attribs.h"
+#include "asan.h"
 #include "insn-codes.h"
 #include "optabs-tree.h"
 
@@ -1111,7 +1114,10 @@ rewrite_bittest (gimple_stmt_iterator *bsi)
 struct always_accessed
 {
   tree type;
+  /* The outermost loop where every iteration does the access.  */
   class loop *loop;
+  /* The loop that the access is in.  */
+  class loop *inner;
 };
 static hash_map<tree, vec<always_accessed> > *always_accessed_structs;
 
@@ -1159,9 +1165,22 @@ find_always_accessed_structs (void)
 			    gimple_assign_rhs1 (stmt) })
 	    {
 	      tree type;
-	      if (tree base = pointed_to_struct (ref, &type))
-		always_accessed_structs->get_or_insert (base)
-		  .safe_push ({ type, loop });
+	      tree base = pointed_to_struct (ref, &type);
+	      if (!base)
+		continue;
+	      vec<always_accessed> &accesses
+		= always_accessed_structs->get_or_insert (base);
+	      bool found = false;
+	      for (const always_accessed &access : accesses)
+		if (access.type == type
+		    && access.loop == loop
+		    && access.inner == bb->loop_father)
+		  {
+		    found = true;
+		    break;
+		  }
+	      if (!found)
+		accesses.safe_push ({ type, loop, bb->loop_father });
 	    }
 	}
     }
@@ -1169,16 +1188,21 @@ find_always_accessed_structs (void)
 
 /* STMT may not be executed in every iteration.  If it only loads a member of
    a structure, return the outermost loop where every iteration accesses the
-   same structure, so that the load can't trap before it.  Otherwise return
-   null.  */
+   same structure, so that the load can't trap before it or before a loop
+   between the two.  Otherwise return null.  */
 
 static class loop *
 nontrapping_load_loop (gimple *stmt)
 {
   if (!always_accessed_structs || !gimple_assign_load_p (stmt))
     return NULL;
+  /* A load of a signaling NaN can trap, and in a transaction it can conflict
+     with a store of another thread.  */
+  tree rhs = gimple_assign_rhs1 (stmt);
+  if (HONOR_SNANS (TREE_TYPE (rhs)) || gimple_in_transaction (stmt))
+    return NULL;
   tree type;
-  tree base = pointed_to_struct (gimple_assign_rhs1 (stmt), &type);
+  tree base = pointed_to_struct (rhs, &type);
   if (!base)
     return NULL;
   vec<always_accessed> *accesses = always_accessed_structs->get (base);
@@ -1187,8 +1211,12 @@ nontrapping_load_loop (gimple *stmt)
 
   class loop *loop = gimple_bb (stmt)->loop_father;
   class loop *outermost = NULL;
+  /* STMT may leave only some of the loops.  An access outside of LOOP could
+     then be before its new place, with a call in between that frees the
+     structure.  One in LOOP always follows it.  */
   for (const always_accessed &access : *accesses)
     if (access.type == type
+	&& (access.inner == loop || flow_loop_nested_p (loop, access.inner))
 	&& (access.loop == loop || flow_loop_nested_p (access.loop, loop))
 	&& (!outermost || flow_loop_nested_p (access.loop, outermost)))
       outermost = access.loop;
@@ -3876,8 +3904,11 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
   fill_always_executed_in ();
 
   /* A load outside the loop needs a register in the whole loop, and that
-     tends to make the function larger.  */
-  if (param_lim_speculative_member_loads && !optimize_function_for_size_p (fun))
+     tends to make the function larger.  ThreadSanitizer would report a race
+     that the program doesn't have.  */
+  if (param_lim_speculative_member_loads
+      && !optimize_function_for_size_p (fun)
+      && !sanitize_flags_p (SANITIZE_THREAD, fun->decl))
     find_always_accessed_structs ();
 
   /* Pre-compute coldest outermost loop and nearest hotter loop of each loop.
