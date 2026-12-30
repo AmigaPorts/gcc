@@ -70,27 +70,69 @@ wait (struct state *e, int n)
   return sum;
 }
 
-/* Here the load can leave the inner loop, but not the outer one.  */
+/* The load must not leave the inner loop either: PRE would then move it out of
+   the outer one.  */
 
 int
 nested (struct state *d, int *p, int n, int m)
 {
   int sum = 0;
   do
-    if (ready)
-      {
-	int i = m;
-	do
-	  {
-	    d->count++;
-	    if (*p++)
-	      sum += d->data;
-	  }
-	while (--i);
-      }
+    {
+      int i = m;
+      while (!ready)
+	;
+      do
+	{
+	  d->count++;
+	  if (*p++)
+	    sum += d->data;
+	}
+      while (--i);
+    }
   while (--n);
   return sum;
 }
 
-/* { dg-final { scan-tree-dump-not "Moving statement \[^\n\]*\[abce\]_\[0-9\]+\\(D\\)->data" "lim2" } } */
-/* { dg-final { scan-tree-dump-times "Moving statement \[^\n\]*d_\[0-9\]+\\(D\\)->data;\n\[^\n\]*out of loop" 1 "lim2" } } */
+/* The same with the flag in front of the loop.  */
+
+int
+before (struct state *f, int *p, int x, int n)
+{
+  int sum = 0;
+  if (x)
+    sum = f->data;
+  while (!ready)
+    ;
+  do
+    {
+      f->count++;
+      if (*p++)
+	sum += f->data;
+    }
+  while (--n);
+  return sum;
+}
+
+/* Nothing is volatile here, although GCC marks the end of ARR so.  */
+
+int
+local_array (struct state *g, int *p, int n)
+{
+  int sum = 0;
+  do
+    {
+      int arr[4];
+      g->count++;
+      if (*p++)
+	sum += g->data;
+      arr[*p & 3] = n;
+      arr[p[1] & 3] = 2;
+      sum += arr[p[2] & 3];
+    }
+  while (--n);
+  return sum;
+}
+
+/* { dg-final { scan-tree-dump-not "Moving statement \[^\n\]*\[a-f\]_\[0-9\]+\\(D\\)->data" "lim2" } } */
+/* { dg-final { scan-tree-dump-times "Moving statement \[^\n\]*g_\[0-9\]+\\(D\\)->data;\n\[^\n\]*out of loop" 1 "lim2" } } */
