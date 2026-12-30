@@ -1,5 +1,6 @@
 /* { dg-do run } */
 /* { dg-require-effective-target lto } */
+/* { dg-skip-if "arguments are in registers" { *-*-* } { "-mregparm*" "-msasregparm" } } */
 /* { dg-options "-O2 -w -flto -mno-local-regparm" } */
 
 /* -mno-local-regparm of the file counts at link time, too: ADD finds its
