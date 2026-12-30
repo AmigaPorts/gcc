@@ -3,8 +3,8 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -fomit-frame-pointer -m68000" } */
 
-unsigned
-in_place (unsigned x)
+unsigned long
+in_place (unsigned long x)
 {
   return (x >> 3) & 0xffff;
 }

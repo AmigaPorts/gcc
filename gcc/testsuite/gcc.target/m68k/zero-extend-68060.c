@@ -2,8 +2,8 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -fomit-frame-pointer -m68060" } */
 
-unsigned
-load (const unsigned short *p, unsigned i)
+unsigned long
+load (const unsigned short *p, unsigned long i)
 {
   do
     i = p[i];
@@ -11,8 +11,8 @@ load (const unsigned short *p, unsigned i)
   return i;
 }
 
-unsigned
-loadb (const unsigned char *p, unsigned i)
+unsigned long
+loadb (const unsigned char *p, unsigned long i)
 {
   do
     i = p[i];
@@ -20,8 +20,8 @@ loadb (const unsigned char *p, unsigned i)
   return i;
 }
 
-unsigned
-in_place (unsigned x, unsigned y)
+unsigned long
+in_place (unsigned long x, unsigned long y)
 {
   return ((x ^ y) + y) & 0xffff;
 }
