@@ -10,7 +10,7 @@ volatile int count;
       count = N;							\
       if ((x << N) != (x << count)					\
 	  || (x >> N) != (x >> count)					\
-	  || ((int) x >> N) != ((int) x >> count)			\
+	  || ((long) x >> N) != ((long) x >> count)			\
 	  || (y << N) != (y << count)					\
 	  || (y >> N) != (y >> count)					\
 	  || ((y >> N) | (y << (64 - N)))				\
