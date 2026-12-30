@@ -23,13 +23,13 @@ sum (void *p, char *q, int n)
   return s;
 }
 
-char b[16] __attribute__ ((aligned (4)));
+struct { char pad; unaligned_state s; } b __attribute__ ((aligned (4)));
 char q[4];
 
 int
 main (void)
 {
-  if (sum (b + 1, q, 3) != 0)
+  if (sum (&b.s, q, 3) != 0)
     __builtin_abort ();
   return 0;
 }

@@ -1108,20 +1108,22 @@ rewrite_bittest (gimple_stmt_iterator *bsi)
   return stmt;
 }
 
-/* The loops in which every iteration accesses a member of the structure that
-   an SSA name points to, by the name.  */
+/* The accesses in a loop, or in a loop nested in it, to a member of the
+   structure that an SSA name points to, by the name and the number of the
+   loop.  Only those that every iteration of the loop does are here.  */
 
 struct always_accessed
 {
   tree type;
   /* The alignment that the access expects of the structure.  */
   unsigned int align;
-  /* The outermost loop where every iteration does the access.  */
+  /* The outermost loop where every iteration does such an access.  */
   class loop *loop;
-  /* The loop that the access is in.  */
-  class loop *inner;
 };
-static hash_map<tree, vec<always_accessed> > *always_accessed_structs;
+typedef pair_hash<nofree_ptr_hash<tree_node>, int_hash<int, -1, -2> >
+  always_accessed_hash;
+static hash_map<always_accessed_hash, vec<always_accessed> >
+  *always_accessed_structs;
 
 /* If REF is a member of the structure that an SSA name points to, return
    the name, and set *TYPE to the type of the structure and *ALIGN to the
@@ -1176,12 +1178,44 @@ has_volatile_access_p (function *fun)
   return false;
 }
 
+/* Record in ALWAYS_ACCESSED_STRUCTS that every iteration of LOOP accesses a
+   structure of TYPE that BASE points to and that has the alignment ALIGN.
+   INNER is the loop that the access is in.  */
+
+static void
+record_always_accessed (tree base, tree type, unsigned int align,
+			class loop *loop, class loop *inner)
+{
+  for (class loop *l = inner; ; l = loop_outer (l))
+    {
+      vec<always_accessed> &accesses
+	= always_accessed_structs->get_or_insert ({ base, l->num });
+      always_accessed *found = NULL;
+      for (always_accessed &access : accesses)
+	if (access.type == type && access.align == align)
+	  {
+	    found = &access;
+	    break;
+	  }
+      if (!found)
+	accesses.safe_push ({ type, align, loop });
+      else if (found->loop == loop || flow_loop_nested_p (found->loop, loop))
+	/* The loops from here to LOOP have that access, too.  */
+	return;
+      else
+	found->loop = loop;
+      if (l == loop)
+	return;
+    }
+}
+
 /* Fill ALWAYS_ACCESSED_STRUCTS.  */
 
 static void
 find_always_accessed_structs (void)
 {
-  always_accessed_structs = new hash_map<tree, vec<always_accessed> >;
+  always_accessed_structs
+    = new hash_map<always_accessed_hash, vec<always_accessed> >;
   basic_block bb;
   FOR_EACH_BB_FN (bb, cfun)
     {
@@ -1194,7 +1228,10 @@ find_always_accessed_structs (void)
 	  gimple *stmt = gsi_stmt (gsi);
 	  if (nonpure_call_p (stmt))
 	    break;
-	  if (!gimple_assign_single_p (stmt) || !gimple_vuse (stmt))
+	  /* The start or end of a lifetime doesn't access the memory.  */
+	  if (!gimple_assign_single_p (stmt)
+	      || !gimple_vuse (stmt)
+	      || gimple_clobber_p (stmt))
 	    continue;
 	  for (tree ref : { gimple_assign_lhs (stmt),
 			    gimple_assign_rhs1 (stmt) })
@@ -1202,22 +1239,9 @@ find_always_accessed_structs (void)
 	      tree type;
 	      unsigned int align;
 	      tree base = pointed_to_struct (ref, &type, &align);
-	      if (!base)
-		continue;
-	      vec<always_accessed> &accesses
-		= always_accessed_structs->get_or_insert (base);
-	      bool found = false;
-	      for (const always_accessed &access : accesses)
-		if (access.type == type
-		    && access.align == align
-		    && access.loop == loop
-		    && access.inner == bb->loop_father)
-		  {
-		    found = true;
-		    break;
-		  }
-	      if (!found)
-		accesses.safe_push ({ type, align, loop, bb->loop_father });
+	      if (base)
+		record_always_accessed (base, type, align, loop,
+					bb->loop_father);
 	    }
 	}
     }
@@ -1243,20 +1267,19 @@ nontrapping_load_loop (gimple *stmt)
   tree base = pointed_to_struct (rhs, &type, &align);
   if (!base)
     return NULL;
-  vec<always_accessed> *accesses = always_accessed_structs->get (base);
+  /* STMT may leave only some of the loops.  An access outside of its own loop
+     could then be before its new place, with a call in between that frees the
+     structure.  One in the loop always follows it.  */
+  class loop *loop = gimple_bb (stmt)->loop_father;
+  vec<always_accessed> *accesses
+    = always_accessed_structs->get ({ base, loop->num });
   if (!accesses)
     return NULL;
 
-  class loop *loop = gimple_bb (stmt)->loop_father;
   class loop *outermost = NULL;
-  /* STMT may leave only some of the loops.  An access outside of LOOP could
-     then be before its new place, with a call in between that frees the
-     structure.  One in LOOP always follows it.  */
   for (const always_accessed &access : *accesses)
     if (access.type == type
 	&& access.align >= align
-	&& (access.inner == loop || flow_loop_nested_p (loop, access.inner))
-	&& (access.loop == loop || flow_loop_nested_p (access.loop, loop))
 	&& (!outermost || flow_loop_nested_p (access.loop, outermost)))
       outermost = access.loop;
   return outermost;
@@ -3948,7 +3971,7 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
   if (param_lim_speculative_member_loads
       && !optimize_function_for_size_p (fun)
       && !sanitize_flags_p (SANITIZE_THREAD | SANITIZE_ADDRESS
-			    | SANITIZE_HWADDRESS, fun->decl)
+			    | SANITIZE_HWADDRESS | SANITIZE_MEMTAG, fun->decl)
       && !has_volatile_access_p (fun))
     find_always_accessed_structs ();
 
