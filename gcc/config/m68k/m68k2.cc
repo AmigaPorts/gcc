@@ -371,7 +371,7 @@ m68k_note_fixed_arg_regs (tree decl)
 static bool
 m68k_local_regparm_p (tree decl)
 {
-  if (!m68k_local_regparm || !decl || TREE_CODE (decl) != FUNCTION_DECL)
+  if (!decl || TREE_CODE (decl) != FUNCTION_DECL)
     return false;
   cgraph_node *node = cgraph_node::get (decl);
   if (!node)
@@ -380,7 +380,12 @@ m68k_local_regparm_p (tree decl)
   if (!node->local
       || !node->can_change_signature
       || !opt_for_fn (node->decl, optimize)
+      || !opt_for_fn (node->decl, m68k_local_regparm)
       || profile_flag)
+    return false;
+
+  /* The prologue can need d0 for the stack limit then.  */
+  if (M68K_OFFSETS_MUST_BE_WITHIN_SECTIONS_P && opt_fstack_limit_symbol_arg)
     return false;
 
   /* Outside of link-time optimization all global register variables are known
@@ -422,8 +427,14 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
   if (decl && fndecl_built_in_p (decl) && !m68k_explicit_regs_p (fntype))
     fntype = NULL;
 
-  m68k_init_arg_regs (cum, fntype);
-  if (cum->num_of_regs == 0 && fntype && m68k_local_regparm_p (decl))
+  /* The type of the call can have other attributes than that of the function.
+     Both sides must get the same registers.  */
+  bool local_p = fntype && m68k_local_regparm_p (decl);
+  m68k_init_arg_regs (cum, (local_p
+			    ? TREE_TYPE (cgraph_node::get (decl)
+					 ->function_symbol ()->decl)
+			    : fntype));
+  if (local_p && cum->num_of_regs == 0)
     {
       cum->num_of_regs = 2;
       /* Only fp0 and fp1 are free in a function.  With arguments in them it

@@ -204,7 +204,7 @@ Target Mask(XTLS)
 Support TLS segment larger than 64K.
 
 mlocal-regparm
-Target Var(m68k_local_regparm) Init(1)
+Target Var(m68k_local_regparm) Init(1) Optimization
 Pass arguments in registers to functions that are only called directly from the same translation unit.
 
 mregparm=
