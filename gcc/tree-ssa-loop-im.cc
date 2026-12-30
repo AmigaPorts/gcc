@@ -1123,6 +1123,9 @@ struct always_accessed
 };
 static hash_map<tree, vec<always_accessed> > *always_accessed_structs;
 
+/* The numbers of the loops with a volatile access or asm.  */
+static bitmap volatile_loops;
+
 /* If REF is a member of the structure that an SSA name points to, return
    the name, and set *TYPE to the type of the structure and *ALIGN to the
    alignment that REF expects of it.  Otherwise return null.  */
@@ -1150,15 +1153,29 @@ pointed_to_struct (tree ref, tree *type, unsigned int *align)
   return TREE_OPERAND (ref, 0);
 }
 
-/* Fill ALWAYS_ACCESSED_STRUCTS.  */
+/* Fill ALWAYS_ACCESSED_STRUCTS and VOLATILE_LOOPS.  */
 
 static void
 find_always_accessed_structs (void)
 {
   always_accessed_structs = new hash_map<tree, vec<always_accessed> >;
+  volatile_loops = BITMAP_ALLOC (NULL);
   basic_block bb;
   FOR_EACH_BB_FN (bb, cfun)
     {
+      if (loop_outer (bb->loop_father))
+	for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	     gsi_next (&gsi))
+	  if (gimple_has_volatile_ops (gsi_stmt (gsi))
+	      || (gimple_code (gsi_stmt (gsi)) == GIMPLE_ASM
+		  && gimple_asm_volatile_p (as_a <gasm *> (gsi_stmt (gsi)))))
+	    {
+	      for (class loop *outer = bb->loop_father; loop_outer (outer);
+		   outer = loop_outer (outer))
+		bitmap_set_bit (volatile_loops, outer->num);
+	      break;
+	    }
+
       class loop *loop = ALWAYS_EXECUTED_IN (bb);
       if (!loop)
 	continue;
@@ -1233,6 +1250,16 @@ nontrapping_load_loop (gimple *stmt)
 	&& (access.loop == loop || flow_loop_nested_p (access.loop, loop))
 	&& (!outermost || flow_loop_nested_p (access.loop, outermost)))
       outermost = access.loop;
+
+  /* The condition can be a volatile flag that says when an interrupt, a
+     signal or another task has stored the member.  Don't load that before
+     the flag.  */
+  while (outermost && bitmap_bit_p (volatile_loops, outermost->num))
+    {
+      if (outermost == loop)
+	return NULL;
+      outermost = superloop_at_depth (loop, loop_depth (outermost) + 1);
+    }
   return outermost;
 }
 
@@ -3949,6 +3976,7 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
 	entry.second.release ();
       delete always_accessed_structs;
       always_accessed_structs = NULL;
+      BITMAP_FREE (volatile_loops);
     }
 
   /* Execute store motion.  Force the necessary invariants to be moved
