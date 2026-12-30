@@ -1,5 +1,6 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -m68000 -fomit-frame-pointer -fdump-tree-lim2-details" } */
+/* { dg-additional-options "--param=lim-speculative-member-loads=1" { target { ! *-*-amigaos* } } } */
 
 /* A node can be allocated with the size of the member that KIND says, so an
    access to it doesn't show that the others can be read.  */

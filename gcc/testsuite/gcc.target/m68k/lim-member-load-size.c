@@ -1,5 +1,6 @@
 /* { dg-do compile } */
 /* { dg-options "-Os -m68000 -fomit-frame-pointer -fdump-tree-lim2-details" } */
+/* { dg-additional-options "--param=lim-speculative-member-loads=1" { target { ! *-*-amigaos* } } } */
 
 /* As in lim-member-load.c every iteration accesses *S, but the load of
    S->step stays in the loop when optimizing for size: outside it needs a

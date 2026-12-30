@@ -1,5 +1,6 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -m68000 -fomit-frame-pointer -fdump-tree-lim2-details" } */
+/* { dg-additional-options "--param=lim-speculative-member-loads=1" { target { ! *-*-amigaos* } } } */
 
 struct state
 {
