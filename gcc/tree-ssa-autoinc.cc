@@ -140,8 +140,13 @@ collect_uses (iv_info *info, tree var, bool next_p, bool cast_p)
 	  if (lhs && rhs)
 	    return false;
 	  tree mem = lhs ? lhs : rhs;
-	  if (mem && gimple_assign_rhs1 (stmt) != var)
+	  /* VAR can also be elsewhere in the other side of the copy.  */
+	  if (mem
+	      && gimple_assign_rhs1 (stmt) != var
+	      && use_p->use == &TREE_OPERAND (mem, 0))
 	    {
+	      if (TREE_CODE (TREE_OPERAND (mem, 1)) != INTEGER_CST)
+		return false;
 	      offset_int off
 		= offset_int::from (wi::to_wide (TREE_OPERAND (mem, 1)),
 				    SIGNED);
@@ -196,6 +201,30 @@ after_point_p (gimple *stmt, basic_block bb, gimple *point)
   return dominated_by_p (CDI_DOMINATORS, bb, gimple_bb (point));
 }
 
+/* Return true if the increment of INFO can go behind POINT: the variable must
+   not be live behind it, and the incremented one is only available there.  */
+
+static bool
+uses_allow_point_p (iv_info *info, gimple *point)
+{
+  for (const auto &use : info->others)
+    {
+      basic_block bb = use_block (use.first);
+      bool after = after_point_p (USE_STMT (use.first), bb, point);
+      if (use.second != after
+	  || (!use.second && !flow_bb_inside_loop_p (info->loop, bb)))
+	return false;
+    }
+  for (const iv_access &access : info->accesses)
+    {
+      basic_block bb = gimple_bb (access.stmt);
+      if (!flow_bb_inside_loop_p (info->loop, bb)
+	  && !after_point_p (access.stmt, bb, point))
+	return false;
+    }
+  return true;
+}
+
 /* Return true if ACCESS can take the increment: it has the size of the step,
    uses the variable without an offset and happens in every iteration that
    goes on.  */
@@ -220,7 +249,9 @@ autoinc_access_p (iv_info *info, const iv_access &access)
 
 /* If the value that STORE stores is a modification of what a load before it
    gets from the same address, and nothing else needs that, move the load
-   to the modification.   INFO has the accesses of the same variable.  */
+   to the modification if that is in the same block.  In another one the load
+   might not happen in every iteration any more, so that it could not take the
+   increment.  INFO has the accesses of the same variable.  */
 
 static bool
 sink_modified_load (iv_info *info, const iv_access &store)
@@ -257,6 +288,7 @@ sink_modified_load (iv_info *info, const iv_access &store)
 	continue;
       tree lhs = gimple_assign_lhs (load.stmt);
       if (TREE_CODE (lhs) != SSA_NAME
+	  || gimple_bb (load.stmt) != gimple_bb (op)
 	  || !has_single_use (lhs)
 	  || SSA_NAME_OCCURS_IN_ABNORMAL_PHI (lhs)
 	  || (lhs != gimple_assign_rhs1 (op)
@@ -269,10 +301,26 @@ sink_modified_load (iv_info *info, const iv_access &store)
 	  fprintf (dump_file, "Moving the load to its modification: ");
 	  print_gimple_stmt (dump_file, load.stmt, 0, TDF_SLIM);
 	}
+      /* Debug statements can't have a use before the definition.  */
+      auto_vec<gimple *> debug_uses;
+      imm_use_iterator iter;
+      use_operand_p use_p;
+      FOR_EACH_IMM_USE_FAST (use_p, iter, lhs)
+	if (gimple_debug_bind_p (USE_STMT (use_p)))
+	  debug_uses.safe_push (USE_STMT (use_p));
+      for (gimple *stmt : debug_uses)
+	if (!after_point_p (stmt, gimple_bb (stmt), op))
+	  {
+	    gimple_debug_bind_reset_value (stmt);
+	    update_stmt (stmt);
+	  }
+
       gimple_stmt_iterator from = gsi_for_stmt (load.stmt);
       gimple_stmt_iterator to = gsi_for_stmt (op);
       gsi_move_before (&from, &to);
-      gimple_set_uid (load.stmt, gimple_uid (op));
+      /* The order in other blocks does not change.  */
+      basic_block bb = gimple_bb (op);
+      renumber_gimple_stmt_uids_in_blocks (&bb, 1);
       return true;
     }
   return false;
@@ -492,6 +540,8 @@ process_iv (class loop *loop, gphi *phi)
   if (TREE_CODE (info.next) != SSA_NAME
       || SSA_NAME_OCCURS_IN_ABNORMAL_PHI (info.iv)
       || SSA_NAME_OCCURS_IN_ABNORMAL_PHI (info.next)
+      || !(INTEGRAL_TYPE_P (TREE_TYPE (info.iv))
+	   || POINTER_TYPE_P (TREE_TYPE (info.iv)))
       || TYPE_PRECISION (TREE_TYPE (info.iv)) != POINTER_SIZE)
     return false;
 
@@ -501,6 +551,8 @@ process_iv (class loop *loop, gphi *phi)
 	  && gimple_assign_rhs_code (info.inc) != POINTER_PLUS_EXPR)
       || gimple_assign_rhs1 (info.inc) != info.iv
       || !tree_fits_uhwi_p (gimple_assign_rhs2 (info.inc))
+      /* With -ftrapv the loop could be left before the overflow.  */
+      || gimple_could_trap_p (info.inc)
       || gimple_bb (info.inc)->loop_father != loop)
     return false;
   unsigned HOST_WIDE_INT step = tree_to_uhwi (gimple_assign_rhs2 (info.inc));
@@ -523,23 +575,8 @@ process_iv (class loop *loop, gphi *phi)
   if (!point)
     return false;
 
-  /* The variable must not be live behind the increment, and the incremented
-     one is only available there.  */
-  for (const auto &use : info.others)
-    {
-      basic_block bb = use_block (use.first);
-      bool after = after_point_p (USE_STMT (use.first), bb, point);
-      if (use.second != after
-	  || (!use.second && !flow_bb_inside_loop_p (loop, bb)))
-	return false;
-    }
-  for (const iv_access &access : info.accesses)
-    {
-      basic_block bb = gimple_bb (access.stmt);
-      if (!flow_bb_inside_loop_p (loop, bb)
-	  && !after_point_p (access.stmt, bb, point))
-	return false;
-    }
+  if (!uses_allow_point_p (&info, point))
+    return false;
 
   bool changed = false;
   for (const iv_access &access : info.accesses)
@@ -547,7 +584,9 @@ process_iv (class loop *loop, gphi *phi)
 	&& access.mem == gimple_assign_lhs (access.stmt))
       changed |= sink_modified_load (&info, access);
 
-  if (!reachable_increment_p (&info, point))
+  /* POINT can be a load that has just moved behind another use.  */
+  if (!reachable_increment_p (&info, point)
+      && (!changed || uses_allow_point_p (&info, point)))
     {
       place_increment (&info, point);
       changed = true;
@@ -596,6 +635,9 @@ pass_place_increments::execute (function *fun)
   renumber_gimple_stmt_uids (fun);
   for (auto loop : loops_list (fun, LI_FROM_INNERMOST))
     {
+      /* AVOID_CFG_MODIFICATIONS leaves loops with more than one latch.  */
+      if (!loop->latch)
+	continue;
       auto_vec<gphi *, 8> phis;
       for (gphi_iterator gsi = gsi_start_phis (loop->header);
 	   !gsi_end_p (gsi); gsi_next (&gsi))
