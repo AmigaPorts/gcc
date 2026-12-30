@@ -451,7 +451,8 @@ mcrt=default|!mcrt=*: %(endfile_amiga_default); \
 /* patch 0039: pthread support in LIB_SPEC */
 #undef LIB_SPEC
 #define LIB_SPEC "\
---start-group %{pthread|athread=pthread:-lpthread} -lc --end-group"
+--start-group %{pthread|athread=pthread:-lpthread} \
+%{pg|p:%{mcrt=clib2|mcrt=clib2-ts|mcrt=clib4:-lprofile}} -lc --end-group"
 
 #undef TARGET_DEFAULT
 #define TARGET_DEFAULT 0
