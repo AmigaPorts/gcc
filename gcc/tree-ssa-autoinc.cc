@@ -263,47 +263,29 @@ convert_in_debug_uses (gimple *cast)
       }
 }
 
-/* Add the blocks to BLOCKS that can be reached from an exit of LOOP that has
-   POINT before it, without going through LOOP again.  The definition of a
-   variable of LOOP reaches only those that its header dominates.  POINT is
-   in every iteration that goes on, so an exit that POINT does not dominate
-   never has it before it.  */
+/* Prepare the debug statements that use the variable of INFO or the incremented
+   one for the increment behind POINT.  Both variables usually share a register,
+   so the location of the one before the increment is wrong behind it.  Compute
+   it from the incremented one there.
 
-static void
-find_blocks_left_behind (class loop *loop, gimple *point, bitmap blocks)
-{
-  auto_vec<basic_block, 16> worklist;
-  auto visit = [&] (basic_block bb)
-    {
-      if (!flow_bb_inside_loop_p (loop, bb)
-	  && dominated_by_p (CDI_DOMINATORS, bb, loop->header)
-	  && bitmap_set_bit (blocks, bb->index))
-	worklist.safe_push (bb);
-    };
-
-  auto_vec<edge> exits = get_loop_exit_edges (loop);
-  for (edge e : exits)
-    if (dominated_by_p (CDI_DOMINATORS, e->src, gimple_bb (point)))
-      visit (e->dest);
-  while (!worklist.is_empty ())
-    {
-      edge e;
-      edge_iterator ei;
-      FOR_EACH_EDGE (e, ei, worklist.pop ()->succs)
-	visit (e->dest);
-    }
-}
-
-/* Prepare the debug statements that use the variable of INFO for its increment
-   behind POINT.  Both variables usually share a register, so the location of
-   the one before the increment is wrong behind it.  Compute it from the
-   incremented one there.  */
+   Behind the loop neither of them may be live.  A debug use of a dead register
+   makes the RTL passes track the register itself, which would be wrong for
+   the one before the increment in the loop too, and it can depend on the way
+   out of the loop which of the two the register has.  So use a debug temporary
+   there that has the value from the start of the last iteration.  */
 
 static void
 adjust_debug_uses (iv_info *info, gimple *point)
 {
-  auto_bitmap left_behind;
-  bool left_behind_p = false;
+  tree type = TREE_TYPE (info->iv);
+  tree temp = NULL_TREE;
+  auto plus = [=] (tree base, HOST_WIDE_INT off)
+    {
+      return (POINTER_TYPE_P (type)
+	      ? build2 (POINTER_PLUS_EXPR, type, base, size_int (off))
+	      : build2 (PLUS_EXPR, type, base, build_int_cst (type, off)));
+    };
+
   for (tree name : { info->iv, info->next })
     {
       imm_use_iterator iter;
@@ -314,38 +296,29 @@ adjust_debug_uses (iv_info *info, gimple *point)
 	  if (!gimple_debug_bind_p (stmt))
 	    continue;
 	  basic_block bb = gimple_bb (stmt);
-	  if (after_point_p (stmt, bb, point))
+	  tree value;
+	  if (!flow_bb_inside_loop_p (info->loop, bb))
 	    {
-	      if (name == info->next)
-		continue;
-	      tree type = TREE_TYPE (name);
-	      tree value
-		= (POINTER_TYPE_P (type)
-		   ? build2 (POINTER_PLUS_EXPR, type, info->next,
-			     size_int (-info->step))
-		   : build2 (PLUS_EXPR, type, info->next,
-			     build_int_cst (type, -info->step)));
-	      FOR_EACH_IMM_USE_ON_STMT (use_p, iter)
-		SET_USE (use_p, unshare_expr (value));
+	      if (!temp)
+		temp = build_debug_expr_decl (type);
+	      value = name == info->iv ? temp : plus (temp, info->step);
 	    }
-	  /* In the loop the increment is still to come.  */
-	  else if (flow_bb_inside_loop_p (info->loop, bb))
-	    continue;
+	  else if (name == info->iv && after_point_p (stmt, bb, point))
+	    value = plus (info->next, -info->step);
 	  else
-	    {
-	      /* It did not happen if every way here leaves the loop in front
-		 of it.  Otherwise it depends on the way.  */
-	      if (!left_behind_p)
-		{
-		  find_blocks_left_behind (info->loop, point, left_behind);
-		  left_behind_p = true;
-		}
-	      if (!bitmap_bit_p (left_behind, bb->index))
-		continue;
-	      gimple_debug_bind_reset_value (stmt);
-	    }
+	    continue;
+	  FOR_EACH_IMM_USE_ON_STMT (use_p, iter)
+	    SET_USE (use_p, unshare_expr (value));
 	  update_stmt (stmt);
 	}
+    }
+
+  if (temp)
+    {
+      gimple_stmt_iterator gsi = gsi_after_labels (info->loop->header);
+      gdebug *bind = gimple_build_debug_bind (temp, info->iv, NULL);
+      gsi_insert_before (&gsi, bind, GSI_SAME_STMT);
+      gimple_set_uid (bind, 0);
     }
 }
 
