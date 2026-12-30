@@ -514,8 +514,10 @@ The minimum cost of an expensive expression in the loop invariant motion pass.
 @item lim-speculative-member-loads
 If this is 1, loop invariant motion moves a conditional load of a structure
 member out of a loop if every iteration accesses another member of the same
-structure, because the load can't trap then.  It has no effect in functions
-that are optimized for size or instrumented by ThreadSanitizer.
+structure, because the load can't trap then.  This assumes that a pointer to
+a structure points to memory for all of it.  Members of unions are left alone.
+It has no effect in functions that are optimized for size or instrumented by
+AddressSanitizer, HWAddressSanitizer or ThreadSanitizer.
 
 @paindex min-loop-cond-split-prob
 @item min-loop-cond-split-prob

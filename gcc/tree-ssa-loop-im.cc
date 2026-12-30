@@ -1114,6 +1114,8 @@ rewrite_bittest (gimple_stmt_iterator *bsi)
 struct always_accessed
 {
   tree type;
+  /* The alignment that the access expects of the structure.  */
+  unsigned int align;
   /* The outermost loop where every iteration does the access.  */
   class loop *loop;
   /* The loop that the access is in.  */
@@ -1122,22 +1124,29 @@ struct always_accessed
 static hash_map<tree, vec<always_accessed> > *always_accessed_structs;
 
 /* If REF is a member of the structure that an SSA name points to, return
-   the name and set *TYPE to the type of the structure.  Otherwise return
-   null.  */
+   the name, and set *TYPE to the type of the structure and *ALIGN to the
+   alignment that REF expects of it.  Otherwise return null.  */
 
 static tree
-pointed_to_struct (tree ref, tree *type)
+pointed_to_struct (tree ref, tree *type, unsigned int *align)
 {
   if (TREE_CODE (ref) != COMPONENT_REF)
     return NULL_TREE;
   while (TREE_CODE (ref) == COMPONENT_REF && !TREE_OPERAND (ref, 2))
-    ref = TREE_OPERAND (ref, 0);
+    {
+      ref = TREE_OPERAND (ref, 0);
+      /* A union may be allocated with the size of the member in use.  */
+      if (TREE_CODE (TREE_TYPE (ref)) != RECORD_TYPE)
+	return NULL_TREE;
+    }
   if (TREE_CODE (ref) != MEM_REF
       || TREE_CODE (TREE_OPERAND (ref, 0)) != SSA_NAME
       || !integer_zerop (TREE_OPERAND (ref, 1))
       || !COMPLETE_TYPE_P (TREE_TYPE (ref)))
     return NULL_TREE;
+  /* The main variant can have another alignment.  */
   *type = TYPE_MAIN_VARIANT (TREE_TYPE (ref));
+  *align = TYPE_ALIGN (TREE_TYPE (ref));
   return TREE_OPERAND (ref, 0);
 }
 
@@ -1165,7 +1174,8 @@ find_always_accessed_structs (void)
 			    gimple_assign_rhs1 (stmt) })
 	    {
 	      tree type;
-	      tree base = pointed_to_struct (ref, &type);
+	      unsigned int align;
+	      tree base = pointed_to_struct (ref, &type, &align);
 	      if (!base)
 		continue;
 	      vec<always_accessed> &accesses
@@ -1173,6 +1183,7 @@ find_always_accessed_structs (void)
 	      bool found = false;
 	      for (const always_accessed &access : accesses)
 		if (access.type == type
+		    && access.align == align
 		    && access.loop == loop
 		    && access.inner == bb->loop_father)
 		  {
@@ -1180,7 +1191,7 @@ find_always_accessed_structs (void)
 		    break;
 		  }
 	      if (!found)
-		accesses.safe_push ({ type, loop, bb->loop_father });
+		accesses.safe_push ({ type, align, loop, bb->loop_father });
 	    }
 	}
     }
@@ -1202,7 +1213,8 @@ nontrapping_load_loop (gimple *stmt)
   if (HONOR_SNANS (TREE_TYPE (rhs)) || gimple_in_transaction (stmt))
     return NULL;
   tree type;
-  tree base = pointed_to_struct (rhs, &type);
+  unsigned int align;
+  tree base = pointed_to_struct (rhs, &type, &align);
   if (!base)
     return NULL;
   vec<always_accessed> *accesses = always_accessed_structs->get (base);
@@ -1216,6 +1228,7 @@ nontrapping_load_loop (gimple *stmt)
      structure.  One in LOOP always follows it.  */
   for (const always_accessed &access : *accesses)
     if (access.type == type
+	&& access.align >= align
 	&& (access.inner == loop || flow_loop_nested_p (loop, access.inner))
 	&& (access.loop == loop || flow_loop_nested_p (access.loop, loop))
 	&& (!outermost || flow_loop_nested_p (access.loop, outermost)))
@@ -3904,11 +3917,12 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
   fill_always_executed_in ();
 
   /* A load outside the loop needs a register in the whole loop, and that
-     tends to make the function larger.  ThreadSanitizer would report a race
-     that the program doesn't have.  */
+     tends to make the function larger.  The sanitizers would check a load
+     that the program doesn't do.  */
   if (param_lim_speculative_member_loads
       && !optimize_function_for_size_p (fun)
-      && !sanitize_flags_p (SANITIZE_THREAD, fun->decl))
+      && !sanitize_flags_p (SANITIZE_THREAD | SANITIZE_ADDRESS
+			    | SANITIZE_HWADDRESS, fun->decl))
     find_always_accessed_structs ();
 
   /* Pre-compute coldest outermost loop and nearest hotter loop of each loop.
