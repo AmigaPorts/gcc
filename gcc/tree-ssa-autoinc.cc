@@ -263,19 +263,35 @@ convert_in_debug_uses (gimple *cast)
       }
 }
 
-/* Return true if every way to BB, which is outside of LOOP, leaves LOOP before
-   POINT.  */
+/* Add the blocks to BLOCKS that can be reached from an exit of LOOP that has
+   POINT before it, without going through LOOP again.  The definition of a
+   variable of LOOP reaches only those that its header dominates.  POINT is
+   in every iteration that goes on, so an exit that POINT does not dominate
+   never has it before it.  */
 
-static bool
-left_before_point_p (class loop *loop, basic_block bb, gimple *point)
+static void
+find_blocks_left_behind (class loop *loop, gimple *point, bitmap blocks)
 {
+  auto_vec<basic_block, 16> worklist;
+  auto visit = [&] (basic_block bb)
+    {
+      if (!flow_bb_inside_loop_p (loop, bb)
+	  && dominated_by_p (CDI_DOMINATORS, bb, loop->header)
+	  && bitmap_set_bit (blocks, bb->index))
+	worklist.safe_push (bb);
+    };
+
   auto_vec<edge> exits = get_loop_exit_edges (loop);
   for (edge e : exits)
-    if (single_pred_p (e->dest)
-	&& dominated_by_p (CDI_DOMINATORS, bb, e->dest)
-	&& !dominated_by_p (CDI_DOMINATORS, e->src, gimple_bb (point)))
-      return true;
-  return false;
+    if (dominated_by_p (CDI_DOMINATORS, e->src, gimple_bb (point)))
+      visit (e->dest);
+  while (!worklist.is_empty ())
+    {
+      edge e;
+      edge_iterator ei;
+      FOR_EACH_EDGE (e, ei, worklist.pop ()->succs)
+	visit (e->dest);
+    }
 }
 
 /* Prepare the debug statements that use the variable of INFO for its increment
@@ -286,6 +302,8 @@ left_before_point_p (class loop *loop, basic_block bb, gimple *point)
 static void
 adjust_debug_uses (iv_info *info, gimple *point)
 {
+  auto_bitmap left_behind;
+  bool left_behind_p = false;
   for (tree name : { info->iv, info->next })
     {
       imm_use_iterator iter;
@@ -310,13 +328,22 @@ adjust_debug_uses (iv_info *info, gimple *point)
 	      FOR_EACH_IMM_USE_ON_STMT (use_p, iter)
 		SET_USE (use_p, unshare_expr (value));
 	    }
-	  /* In the loop the increment is still to come, and behind it too if
-	     the loop was left before.  Otherwise it depends on the way.  */
-	  else if (!flow_bb_inside_loop_p (info->loop, bb)
-		   && !left_before_point_p (info->loop, bb, point))
-	    gimple_debug_bind_reset_value (stmt);
-	  else
+	  /* In the loop the increment is still to come.  */
+	  else if (flow_bb_inside_loop_p (info->loop, bb))
 	    continue;
+	  else
+	    {
+	      /* It did not happen if every way here leaves the loop in front
+		 of it.  Otherwise it depends on the way.  */
+	      if (!left_behind_p)
+		{
+		  find_blocks_left_behind (info->loop, point, left_behind);
+		  left_behind_p = true;
+		}
+	      if (!bitmap_bit_p (left_behind, bb->index))
+		continue;
+	      gimple_debug_bind_reset_value (stmt);
+	    }
 	  update_stmt (stmt);
 	}
     }
