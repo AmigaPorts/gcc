@@ -78,20 +78,40 @@ typedef struct
 /******************************************************************************/
 
 static struct ExecIFace *iexec = 0;
-static struct DOSIFace *idos = 0;
-static struct Library *DOSBase;
 
 static __gthread_once_t libs_once = __GTHREAD_ONCE_INIT;
 
 /**
- * The init function to open all necessary libs.
+ * Cache the main Exec interface.
  */
 static void init_libs(void)
 {
   struct ExecBase *SysBase = *(struct ExecBase **)4;
   iexec = (struct ExecIFace *)SysBase->MainInterface;
-  DOSBase = iexec->OpenLibrary("dos.library", 0);
-  idos = (struct DOSIFace *)iexec->GetInterface(DOSBase, "main", 1, NULL);
+}
+
+/* Only process creation and blocking waits need DOS.  Keep the reference
+   local to the operation, since a later destructor can still use threads.  */
+static struct DOSIFace *
+open_dos (void)
+{
+  struct Library *base = iexec->OpenLibrary ("dos.library", 0);
+  if (!base)
+    return NULL;
+
+  struct DOSIFace *dos = (struct DOSIFace *)
+    iexec->GetInterface (base, "main", 1, NULL);
+  if (!dos)
+    iexec->CloseLibrary (base);
+  return dos;
+}
+
+static void
+close_dos (struct DOSIFace *dos)
+{
+  struct Library *base = dos->Data.LibBase;
+  iexec->DropInterface ((struct Interface *) dos);
+  iexec->CloseLibrary (base);
 }
 
 /******************************************************************************/
@@ -133,6 +153,8 @@ struct threadentry
    * cond wait list so we can embed the linking in this structure.
    */
   struct threadentry *next_in_cond_wait_list;
+  /* Address of the link to this entry, or NULL once dequeued.  */
+  struct threadentry **cond_wait_link;
 };
 
 typedef struct threadentry threadentry_t;
@@ -223,6 +245,8 @@ struct key
 {
   keyentry_t *first;
   void (*destroy) (void *);
+  /* -1 for a live key, otherwise the next reusable slot.  */
+  int next_free;
 };
 
 typedef struct
@@ -232,7 +256,7 @@ typedef struct
   /* Each key is a single slot */
   struct key *keys;
 
-  /* How many new keys */
+  /* Number of initialized slots, including deleted keys.  */
   int num_key_entries;
 
   /* How many keys are allocated in total */
@@ -241,7 +265,8 @@ typedef struct
   /* Pool from which all key entries are allocated */
   APTR keyentry_pool;
 
-  int num_threads;
+  /* The free list ends at num_key_entries, the next unused slot.  */
+  int first_free;
 } keystore_t;
 
 static keystore_t *keystore;
@@ -277,6 +302,8 @@ static void init_keystore(void)
 
 int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
 {
+  struct key *slot;
+
   /* Initialize libs */
   __gthread_once (&libs_once, init_libs);
 
@@ -287,7 +314,7 @@ int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
     return ENOMEM;
 
   iexec->ObtainSemaphore (&keystore->sem);
-  if (keystore->num_key_entries >= keystore->num_key_entries_allocated)
+  if (keystore->first_free == keystore->num_key_entries_allocated)
     {
       struct key *new_keys;
       int new_num_key_entries_allocated = keystore->num_key_entries_allocated * 2 + 4;
@@ -305,25 +332,56 @@ int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
       keystore->keys = new_keys;
       keystore->num_key_entries_allocated = new_num_key_entries_allocated;
     }
-  keystore->keys[keystore->num_key_entries].first = NULL;
-  keystore->keys[keystore->num_key_entries].destroy = destroy;
 
-  __key->id = keystore->num_key_entries++;
+  __key->id = keystore->first_free;
+  slot = &keystore->keys[__key->id];
+  if (keystore->first_free == keystore->num_key_entries)
+    keystore->first_free = ++keystore->num_key_entries;
+  else
+    keystore->first_free = slot->next_free;
+  slot->next_free = -1;
+  slot->first = NULL;
+  slot->destroy = destroy;
 
   iexec->ReleaseSemaphore (&keystore->sem);
   return 0;
 }
 
+/* Called with the keystore semaphore held.  */
+static int
+key_is_live (__gthread_key_t key)
+{
+  return (key.id < (unsigned int) keystore->num_key_entries
+	  && keystore->keys[key.id].next_free == -1);
+}
+
 int
 __gthread_key_delete (__gthread_key_t __key)
 {
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
+  struct key *slot;
+
+  if (!__atomic_load_n (&keystore, __ATOMIC_ACQUIRE))
+    return EINVAL;
 
   iexec->ObtainSemaphore (&keystore->sem);
+  if (!key_is_live (__key))
+    {
+      iexec->ReleaseSemaphore (&keystore->sem);
+      return EINVAL;
+    }
 
-  /* TODO: Free the occupied storage for each entry */
-  keystore->keys[__key.id].first = NULL;
+  /* Deleting a key frees the associations for every task.  The values
+     belong to the caller and deletion must not run their destructor.  */
+  slot = &keystore->keys[__key.id];
+  while (slot->first)
+    {
+      keyentry_t *entry = slot->first;
+      slot->first = entry->next;
+      iexec->ItemPoolFree (keystore->keyentry_pool, entry);
+    }
+  slot->destroy = NULL;
+  slot->next_free = keystore->first_free;
+  keystore->first_free = __key.id;
 
   iexec->ReleaseSemaphore (&keystore->sem);
   return 0;
@@ -351,17 +409,21 @@ void *
 __gthread_getspecific (__gthread_key_t __key)
 {
   struct Task *this_task;
-  keyentry_t *entry;
+  void *value = NULL;
 
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
+  if (!__atomic_load_n (&keystore, __ATOMIC_ACQUIRE))
+    return NULL;
 
-  this_task = iexec->FindTask(NULL);
-
+  this_task = iexec->FindTask (NULL);
   iexec->ObtainSemaphoreShared (&keystore->sem);
-  entry = find_keyentry(__key.id, this_task);
+  if (key_is_live (__key))
+    {
+      keyentry_t *entry = find_keyentry (__key.id, this_task);
+      if (entry)
+	value = (void *) entry->data;
+    }
   iexec->ReleaseSemaphore (&keystore->sem);
-  return entry?((void*)entry->data):NULL;
+  return value;
 }
 
 int
@@ -370,12 +432,16 @@ __gthread_setspecific (__gthread_key_t __key, const void *__v)
   struct Task *this_task;
   keyentry_t *entry;
 
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
+  if (!__atomic_load_n (&keystore, __ATOMIC_ACQUIRE))
+    return EINVAL;
 
-  this_task = iexec->FindTask(NULL);
-
+  this_task = iexec->FindTask (NULL);
   iexec->ObtainSemaphore (&keystore->sem);
+  if (!key_is_live (__key))
+    {
+      iexec->ReleaseSemaphore (&keystore->sem);
+      return EINVAL;
+    }
   if (!(entry = find_keyentry(__key.id, this_task)))
     {
       /* Specific not found for this task, allocate a new entry */
@@ -515,21 +581,26 @@ __gthread_mutex_timedlock (__gthread_mutex_t *__mutex,
 			   const __gthread_time_t *abs_timeout)
 {
   struct timeval now;
+  struct DOSIFace *idos = NULL;
+  int err = 0;
 
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
-
-  for (;;)
+  while (__gthread_mutex_trylock (__mutex))
     {
-      if (!__gthread_mutex_trylock (__mutex))
-	return 0;
       gettimeofday (&now, 0);
       if (now.tv_sec > abs_timeout->seconds
 	  || (now.tv_sec == abs_timeout->seconds
 	      && now.tv_usec * 1000L >= abs_timeout->nanoseconds))
-	return ETIMEDOUT;
+	{
+	  err = ETIMEDOUT;
+	  break;
+	}
+      if (!idos && !(idos = open_dos ()))
+	return EAGAIN;
       idos->Delay (1);
     }
+  if (idos)
+    close_dos (idos);
+  return err;
 }
 
 int
@@ -581,6 +652,8 @@ static void init_threadstore (void)
   if (!(threadstore = (threadstore_t *)iexec->AllocVec (sizeof(*threadstore), MEMF_CLEAR)))
     return;
   iexec->InitSemaphore (&threadstore->sem);
+  /* Zero denotes a default-constructed std::thread::id.  */
+  threadstore->next_thread_id = 1;
 
   /* Create thread structure for this thread (aka root thread) */
   if (!(thr = __gthread_new_threadentry ()))
@@ -593,6 +666,17 @@ bailout:
   if (threadstore)
     iexec->FreeVec (threadstore);
   threadstore = NULL;
+}
+
+/* Called with threadstore->sem held by the last owner of THR.  */
+static void
+remove_threadentry (threadentry_t *thr)
+{
+  threadentry_t **link = &threadstore->threads;
+  while (*link != thr)
+    link = &(*link)->next;
+  *link = thr->next;
+  iexec->FreeVec (thr);
 }
 
 static int __gthread_entry(STRPTR args UNUSED, int32 length UNUSED, APTR execbase UNUSED)
@@ -686,7 +770,18 @@ static int __gthread_entry(STRPTR args UNUSED, int32 length UNUSED, APTR execbas
 
   __gthread_close_timer (thr);
 
-  thr->finished = 1;
+  /* A detached thread owns its record until it finishes.  Otherwise
+     leave the result for join or a later detach, but forget the task
+     address now since DOS may reuse it.  */
+  if (task->tc_UserData == thr)
+    task->tc_UserData = NULL;
+  iexec->ObtainSemaphore (&threadstore->sem);
+  thr->process = NULL;
+  if (thr->detached)
+    remove_threadentry (thr);
+  else
+    __atomic_store_n (&thr->finished, 1, __ATOMIC_RELEASE);
+  iexec->ReleaseSemaphore (&threadstore->sem);
   return 0;
 }
 
@@ -711,6 +806,12 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
   threadentry->args = args;
   __asm__ ("mr %0,2\n\tmr %1,13" : "=r" (threadentry->r2), "=r" (threadentry->r13));
 
+  struct DOSIFace *idos = open_dos ();
+  if (!idos)
+    {
+      iexec->FreeVec (threadentry);
+      return EAGAIN;
+    }
   threadentry->process = idos->CreateNewProcTags (
                 NP_Entry, __gthread_entry,
                 NP_Child, TRUE,
@@ -722,16 +823,22 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
                 NP_CloseOutput, FALSE,
                 NP_CloseError, FALSE,
                 TAG_DONE);
+  close_dos (idos);
+
+  if (!threadentry->process)
+    {
+      iexec->FreeVec (threadentry);
+      return EAGAIN;
+    }
 
   iexec->ObtainSemaphore (&threadstore->sem);
   threadentry->next = threadstore->threads;
   threadstore->threads = threadentry;
   iexec->ReleaseSemaphore (&threadstore->sem);
 
-  /* Signal that we have enqueued the task */
-  iexec->Signal (&threadentry->process->pr_Task, SIGBREAKF_CTRL_F);
-
+  /* The worker can detach itself and finish as soon as we signal it.  */
   *thread = threadentry->id;
+  iexec->Signal (&threadentry->process->pr_Task, SIGBREAKF_CTRL_F);
   return 0;
 }
 
@@ -765,28 +872,74 @@ int
 __gthread_join (__gthread_t thread, void **value_ptr)
 {
   threadentry_t *thr;
+  struct Task *self;
+  int err = 0;
 
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
-
-  if (!(thr = find_threadentry_by_id (thread)))
+  if (!threadstore)
     return ESRCH;
 
-  /* FIXME: This is very ugly, use SIGF_SINGLE */
-  while (!thr->finished)
-    idos->Delay (1);
+  self = iexec->FindTask (NULL);
+  /* Claim the entry before dropping the lock to wait.  Neither detach
+     nor another joiner may release it while we read the result.  */
+  iexec->ObtainSemaphore (&threadstore->sem);
+  thr = find_threadentry_by_id (thread);
+  if (!thr)
+    err = ESRCH;
+  else if (thr->process == (struct Process *) self)
+    err = EDEADLK;
+  else if (!thr->entry || thr->detached || thr->joiner_task)
+    err = EINVAL;
+  else
+    thr->joiner_task = self;
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  if (err)
+    return err;
+
+  if (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
+    {
+      struct DOSIFace *idos = open_dos ();
+      if (!idos)
+	{
+	  iexec->ObtainSemaphore (&threadstore->sem);
+	  thr->joiner_task = NULL;
+	  iexec->ReleaseSemaphore (&threadstore->sem);
+	  return EAGAIN;
+	}
+      while (!__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
+	idos->Delay (1);
+      close_dos (idos);
+    }
 
   if (value_ptr)
     *value_ptr = thr->result;
+
+  iexec->ObtainSemaphore (&threadstore->sem);
+  remove_threadentry (thr);
+  iexec->ReleaseSemaphore (&threadstore->sem);
   return 0;
 }
 
 int
 __gthread_detach (__gthread_t thread)
 {
-  threadentry_t *thr = find_threadentry_by_id (thread);
-  thr->detached = 1;
-  return 0;
+  threadentry_t *thr;
+  int err = 0;
+
+  if (!threadstore)
+    return ESRCH;
+
+  iexec->ObtainSemaphore (&threadstore->sem);
+  thr = find_threadentry_by_id (thread);
+  if (!thr)
+    err = ESRCH;
+  else if (!thr->entry || thr->detached || thr->joiner_task)
+    err = EINVAL;
+  else if (__atomic_load_n (&thr->finished, __ATOMIC_ACQUIRE))
+    remove_threadentry (thr);
+  else
+    thr->detached = 1;
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  return err;
 }
 
 int
@@ -795,31 +948,28 @@ __gthread_equal (__gthread_t t1, __gthread_t t2)
   return t1 == t2;
 }
 
+/* A live thread owns its entry, even after detach.  Only the lookup
+   needs to be protected from other threads leaving the list.  */
+static threadentry_t *
+current_threadentry (void)
+{
+  threadentry_t *thr;
+
+  __gthread_once (&threadstore_once, init_threadstore);
+  if (!threadstore)
+    return NULL;
+
+  iexec->ObtainSemaphoreShared (&threadstore->sem);
+  thr = find_threadentry_by_process ((struct Process *) iexec->FindTask (NULL));
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  return thr;
+}
+
 __gthread_t
 __gthread_self (void)
 {
-  struct Task *task;
-  threadentry_t *thr;
-  __gthread_t id;
-
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
-
-  /* Initialize our private threadstore, but only once */
-  __gthread_once (&threadstore_once, init_threadstore);
-
-  task = iexec->FindTask(NULL);
-  iexec->ObtainSemaphoreShared (&threadstore->sem);
-  if ((thr = find_threadentry_by_process ((struct Process *)task)))
-    {
-      id = thr->id;
-    }
-  else
-    /* FIXME: Record this thread */
-    id = -1;
-
-  iexec->ReleaseSemaphore (&threadstore->sem);
-  return id;
+  threadentry_t *thr = current_threadentry ();
+  return thr ? thr->id : -1;
 }
 
 int
@@ -858,30 +1008,9 @@ __gthread_close_timer(threadentry_t *thr)
 static int
 __gthread_open_timer(threadentry_t **thr_p)
 {
-  threadentry_t *thr;
-  struct Task *task;
-
-  /* Initialize libs */
-  __gthread_once (&libs_once, init_libs);
-
-  /* Initialize our private threadstore, but only once.  This may be the
-   * first gthread call of the process.
-   */
-  __gthread_once (&threadstore_once, init_threadstore);
-
-  if (!threadstore)
-    return ENOMEM;
-
-  task = iexec->FindTask(NULL);
-
-  iexec->ObtainSemaphoreShared (&threadstore->sem);
-  if (!(thr = find_threadentry_by_process((struct Process*)task)))
-    {
-      /* This is not our thread */
-      iexec->ReleaseSemaphore (&threadstore->sem);
-      return EPERM;
-    }
-  iexec->ReleaseSemaphore (&threadstore->sem);
+  threadentry_t *thr = current_threadentry ();
+  if (!thr)
+    return threadstore ? EPERM : ENOMEM;
 
   /* Only we can open the timer device */
   if (!thr->timer_port)
@@ -918,40 +1047,26 @@ __gthread_close_main_timer (void)
   if (!threadstore)
     return;
 
-  iexec->ObtainSemaphoreShared (&threadstore->sem);
-  thr = find_threadentry_by_process ((struct Process *)iexec->FindTask (NULL));
-  iexec->ReleaseSemaphore (&threadstore->sem);
-
+  thr = current_threadentry ();
   if (thr)
     __gthread_close_timer (thr);
 }
 
 /******************************************************************************/
 
-/**
- * Remove the given thread from the condition wait list.
- */
+/* Unlink THR with threadstore->sem held.  A notifier may already have
+   removed it, in which case the condition variable can be gone too.  */
 static void
-__gthread_remove_thread_from_cond_wait_list (__internal_gthread_cond_t *cond, threadentry_t *thr)
+__gthread_remove_thread_from_cond_wait_list (threadentry_t *thr)
 {
-  threadentry_t *cur_thr, *prev_thr;
+  if (!thr->cond_wait_link)
+    return;
 
-  prev_thr = NULL;
-  cur_thr = cond->u.i.first_in_cond_wait_list;
-  while (cur_thr)
-    {
-      if (cur_thr == thr)
-        {
-          if (!prev_thr)
-            cond->u.i.first_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
-          else
-            prev_thr->next_in_cond_wait_list = cur_thr->next_in_cond_wait_list;
-          break;
-        }
-
-      prev_thr = cur_thr;
-      cur_thr = cur_thr->next_in_cond_wait_list;
-    }
+  *thr->cond_wait_link = thr->next_in_cond_wait_list;
+  if (thr->next_in_cond_wait_list)
+    thr->next_in_cond_wait_list->cond_wait_link = thr->cond_wait_link;
+  thr->cond_wait_link = NULL;
+  thr->next_in_cond_wait_list = NULL;
 }
 
 int
@@ -984,10 +1099,7 @@ __gthread_cond_signal (__gthread_cond_t *__cond)
 
   if ((thr = cond->u.i.first_in_cond_wait_list))
     {
-      /* Remove us from the list, then signal */
-      cond->u.i.first_in_cond_wait_list = thr->next_in_cond_wait_list;
-      thr->next_in_cond_wait_list = NULL;
-
+      __gthread_remove_thread_from_cond_wait_list (thr);
       iexec->Signal (&thr->process->pr_Task, SIGF_SINGLE);
     }
 
@@ -1005,24 +1117,19 @@ __gthread_cond_broadcast (__gthread_cond_t *__cond)
   /* Initialize our private threadstore, but only once */
   __gthread_once (&threadstore_once, init_threadstore);
 
+  if (!threadstore)
+    return ENOMEM;
+
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
   threadentry_t *thr;
 
   /* See __gthread_cond_signal() */
   iexec->ObtainSemaphore (&threadstore->sem);
 
-  thr = cond->u.i.first_in_cond_wait_list;
-  cond->u.i.first_in_cond_wait_list = NULL;
-
-  while (thr)
+  while ((thr = cond->u.i.first_in_cond_wait_list))
     {
-      threadentry_t *next_thr = thr->next_in_cond_wait_list;
-
-      thr->next_in_cond_wait_list = NULL;
-
+      __gthread_remove_thread_from_cond_wait_list (thr);
       iexec->Signal (&thr->process->pr_Task, SIGF_SINGLE);
-
-      thr = next_thr;
     }
 
   iexec->ReleaseSemaphore (&threadstore->sem);
@@ -1042,6 +1149,10 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
   /* Enqueue us into this thread's dedicated cond wait list */
   iexec->ObtainSemaphore (&threadstore->sem);
   self_thr->next_in_cond_wait_list = cond->u.i.first_in_cond_wait_list;
+  if (self_thr->next_in_cond_wait_list)
+    self_thr->next_in_cond_wait_list->cond_wait_link
+      = &self_thr->next_in_cond_wait_list;
+  self_thr->cond_wait_link = &cond->u.i.first_in_cond_wait_list;
   cond->u.i.first_in_cond_wait_list = self_thr;
 
   /* Along the way, clear SIGF_SINGLE bit to avoid spurious signals */
@@ -1049,34 +1160,43 @@ __gthread_cond_wait_prepare (threadentry_t *self_thr, __internal_gthread_cond_t 
 
   iexec->ReleaseSemaphore (&threadstore->sem);
 
-  /* TODO: Set a condition variable, which the notifier is supposed to change
-   * to avoid more suspsious signals. However, the caller is supposed to check
-   * the condition anyway, so suspsious wakes are perhaps acceptable.
-   */
   __gthread_mutex_unlock (mutex);
+}
+
+/* SIGF_SINGLE can wake a task without a notification.  Always withdraw
+   its entry before returning, even if a timer and a signal arrived
+   together.  The caller may immediately wait on a different condition.  */
+static int
+__gthread_cond_wait_finish (threadentry_t *thr, __gthread_mutex_t *mutex,
+			    int timer_fired)
+{
+  int err;
+
+  iexec->ObtainSemaphore (&threadstore->sem);
+  /* A notifier that already removed the waiter wins a concurrent timer.
+     A stray SIGF_SINGLE alone is a spurious wake, not a timeout.  */
+  err = timer_fired && thr->cond_wait_link ? ETIMEDOUT : 0;
+  __gthread_remove_thread_from_cond_wait_list (thr);
+  iexec->ReleaseSemaphore (&threadstore->sem);
+  __gthread_mutex_lock (mutex);
+  return err;
 }
 
 int
 __gthread_cond_wait (__gthread_cond_t *__cond, __gthread_mutex_t *mutex)
 {
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
-  __gthread_t self = __gthread_self ();
-  threadentry_t *self_thr;
+  threadentry_t *self_thr = current_threadentry ();
 
-  if (!(self_thr = find_threadentry_by_id (self)))
+  if (!self_thr)
     return EINVAL;
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  /* Wait for anyone notifiying us */
+  /* Wait for a signal */
   while (!(iexec->Wait (SIGF_SINGLE) & SIGF_SINGLE));
 
-  __gthread_mutex_lock (mutex);
-
-  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
-   * the cond's waiting list
-   */
-  return 0;
+  return __gthread_cond_wait_finish (self_thr, mutex, 0);
 }
 
 int
@@ -1086,9 +1206,8 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
 {
   __internal_gthread_cond_t *cond = (__internal_gthread_cond_t *)__cond;
   threadentry_t *self_thr;
-  uint32_t timer_mask;
+  uint32_t timer_mask, signals;
   struct timeval tv_now;
-  uint32_t sigs;
   int borrow = 0;
   int err;
 
@@ -1124,29 +1243,18 @@ __gthread_cond_timedwait (__gthread_cond_t *__cond,
 
   __gthread_cond_wait_prepare (self_thr, cond, mutex);
 
-  /* Wait for anyone notifiying us or a timeout, note that according to
+  /* Wait for a signal or a timeout, note that according to
    * some docs we should not wait on other signals when using SIGF_SINGLE,
    * but we do it nonetheless.  */
   timer_mask = 1UL << self_thr->timer_port->mp_SigBit;
-  sigs = iexec->Wait (SIGF_SINGLE | timer_mask);
+  signals = iexec->Wait (SIGF_SINGLE | timer_mask);
 
   if (!(iexec->CheckIO (&self_thr->timer_io->Request)))
     iexec->AbortIO (&self_thr->timer_io->Request);
   iexec->WaitIO (&self_thr->timer_io->Request);
 
-  __gthread_mutex_lock (mutex);
-
-  /* Receiving the proper SIGF_SINGLE also means that we have been removed from
-   * the cond's waiting list, but if this was a timeout, we have not yet been
-   * removed. So we remove ourselves. This is safe, even if we have been removed.
-   */
-  if (!(sigs & SIGF_SINGLE))
-    {
-      iexec->ObtainSemaphore (&threadstore->sem);
-      __gthread_remove_thread_from_cond_wait_list (cond, self_thr);
-      iexec->ReleaseSemaphore (&threadstore->sem);
-    }
-  return err;
+  return __gthread_cond_wait_finish (self_thr, mutex,
+				     (signals & timer_mask) != 0);
 }
 
 int

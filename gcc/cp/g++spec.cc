@@ -135,7 +135,7 @@ lang_specific_driver (struct cl_decoded_option **in_decoded_options,
   bool std_module = false;
 
   /* True if we saw -static.  Default to static on AmigaOS 4.  */
-#ifdef __amigaos4__
+#ifdef TARGET_AMIGAOS4
   int static_link = 1;
 #else
   int static_link = 0;
@@ -235,6 +235,9 @@ lang_specific_driver (struct cl_decoded_option **in_decoded_options,
 	  static_link = 1;
 	  break;
 
+#ifdef TARGET_AMIGAOS4
+	case OPT_use_dynld:
+#endif
 	case OPT_shared:
 	  static_link = 0;
 	  break;

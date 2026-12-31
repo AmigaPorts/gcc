@@ -715,7 +715,8 @@
    (set (attr "length")
 	(if_then_else
 	  (and (match_test "INTVAL (operands[2]) == (WORDS_BIG_ENDIAN ? 1 : 0)")
-	       (match_test "REGNO (operands[0]) == REGNO (operands[1])"))
+	       (match_test "REG_P (operands[0]) && REG_P (operands[1])
+			    && REGNO (operands[0]) == REGNO (operands[1])"))
 	  (const_int 0) (const_int 4)))])
 
 (define_insn "spe_concat_v2sf"

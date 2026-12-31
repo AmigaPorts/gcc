@@ -47,6 +47,9 @@ struct __emutls_object
 struct __emutls_array
 {
   pointer size;
+#ifdef __amigaos4__
+  pointer new_objects;
+#endif
   void **data[];
 };
 
@@ -85,6 +88,20 @@ emutls_destroy (void *ptr)
   struct __emutls_array *arr = ptr;
   pointer size = arr->size;
   pointer i;
+
+#ifdef __amigaos4__
+  /* Both native gthreads and clib4 call key destructors in key order.
+     The emutls key is normally created before libstdc++ registers its
+     __cxa_thread_atexit key.  Keep the array accessible during that
+     first pass, including to destructors that access other TLS objects.
+     Both backends revisit keys with non-null values.  */
+  if (arr->new_objects)
+    {
+      arr->new_objects = 0;
+      if (__gthread_setspecific (emutls_key, arr) == 0)
+	return;
+    }
+#endif
 
   for (i = 0; i < size; ++i)
     {
@@ -202,7 +219,7 @@ __emutls_get_address (struct __emutls_object *obj)
   if (__builtin_expect (arr == NULL, 0))
     {
       pointer size = offset + 32;
-      arr = calloc (size + 1, sizeof (void *));
+      arr = calloc (size + sizeof (*arr) / sizeof (void *), sizeof (void *));
       if (arr == NULL)
 	abort ();
       arr->size = size;
@@ -214,7 +231,7 @@ __emutls_get_address (struct __emutls_object *obj)
       pointer size = orig_size * 2;
       if (offset > size)
 	size = offset + 32;
-      arr = realloc (arr, (size + 1) * sizeof (void *));
+      arr = realloc (arr, sizeof (*arr) + size * sizeof (void *));
       if (arr == NULL)
 	abort ();
       arr->size = size;
@@ -228,6 +245,10 @@ __emutls_get_address (struct __emutls_object *obj)
     {
       ret = emutls_alloc (obj);
       arr->data[offset - 1] = ret;
+#ifdef __amigaos4__
+      /* A destructor may itself construct another thread_local object.  */
+      arr->new_objects = 1;
+#endif
     }
   return ret;
 #endif

@@ -4314,6 +4314,17 @@ if test -n "$PLUGIN_OPTION_FOR_TARGET"; then
   AR_PLUGIN_OPTION_FOR_TARGET="$PLUGIN_OPTION_FOR_TARGET"
   NM_PLUGIN_OPTION_FOR_TARGET="$PLUGIN_OPTION_FOR_TARGET"
   RANLIB_PLUGIN_OPTION_FOR_TARGET="$PLUGIN_OPTION_FOR_TARGET"
+  # When cross-building native AmigaOS 4 tools, the build compiler
+  # can supply an LTO plugin even if the target binutils cannot load it.
+  case $host in
+    powerpc-*-amigaos*)
+      if test "$build" != "$host"; then
+        $AR_FOR_TARGET --help 2>&1 | grep -q -- --plugin || AR_PLUGIN_OPTION_FOR_TARGET=
+        $NM_FOR_TARGET --help 2>&1 | grep -q -- --plugin || NM_PLUGIN_OPTION_FOR_TARGET=
+        $RANLIB_FOR_TARGET --help 2>&1 | grep -q -- --plugin || RANLIB_PLUGIN_OPTION_FOR_TARGET=
+      fi
+      ;;
+  esac
 else
   AR_PLUGIN_OPTION_FOR_TARGET=
   NM_PLUGIN_OPTION_FOR_TARGET=

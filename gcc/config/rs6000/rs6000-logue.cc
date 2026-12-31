@@ -1297,6 +1297,15 @@ rs6000_function_ok_for_sibcall (tree decl, tree exp)
     return false;
 #endif
 
+#ifdef TARGET_AMIGAOS4
+  /* A sibling call would restore the caller's r2 before the callee
+     has finished using the interface's data segment.  */
+  if (TARGET_BASEREL && current_function_decl
+      && lookup_attribute ("baserel_restore",
+			   TYPE_ATTRIBUTES (TREE_TYPE (current_function_decl))))
+    return false;
+#endif
+
   /* We can't do it if the called function has more vector parameters
      than the current function; there's nowhere to put the VRsave code.  */
   if (TARGET_ALTIVEC_ABI
@@ -2788,6 +2797,14 @@ sbitmap
 rs6000_get_separate_components (void)
 {
   rs6000_stack_t *info = rs6000_stack_info ();
+
+#ifdef TARGET_AMIGAOS4
+  /* __baserel_get_addr is emitted at the end of the prologue, outside
+     RTL.  Splitting the saves can drop the LR save for a leaf or move
+     the call past the first use of r2 on a conditional path.  */
+  if (info->baserel_save_p)
+    return NULL;
+#endif
 
   if (WORLD_SAVE_P (info))
     return NULL;

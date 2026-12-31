@@ -1305,6 +1305,29 @@ static const scoped_attribute_specs *const rs6000_attribute_table[] =
 #endif
 
 /* Initialize the GCC target structure.  */
+#ifdef TARGET_AMIGAOS4
+/* A baserel_restore entry point must run its own prologue with the
+   original interface argument in r3.  Inlining omits that prologue,
+   and a split or specialized clone can lose the argument.  */
+static void
+amigaos_insert_attributes (tree decl, tree *attrs)
+{
+  if (TARGET_BASEREL && TREE_CODE (decl) == FUNCTION_DECL
+      && (lookup_attribute ("baserel_restore", *attrs)
+	  || lookup_attribute ("baserel_restore",
+			       TYPE_ATTRIBUTES (TREE_TYPE (decl)))))
+    {
+      if (!lookup_attribute ("noinline", *attrs))
+	*attrs = tree_cons (get_identifier ("noinline"), NULL_TREE, *attrs);
+      if (!lookup_attribute ("noclone", *attrs))
+	*attrs = tree_cons (get_identifier ("noclone"), NULL_TREE, *attrs);
+    }
+}
+
+#undef TARGET_INSERT_ATTRIBUTES
+#define TARGET_INSERT_ATTRIBUTES amigaos_insert_attributes
+#endif
+
 #undef TARGET_ATTRIBUTE_TABLE
 #define TARGET_ATTRIBUTE_TABLE rs6000_attribute_table
 #undef TARGET_SET_DEFAULT_TYPE_ATTRIBUTES
@@ -1872,7 +1895,9 @@ rs6000_hard_regno_nregs_internal (int regno, machine_mode mode)
 		? UNITS_PER_VSX_WORD
 		: UNITS_PER_FP_WORD);
 
-  else if (SPE_SIMD_REGNO_P (regno) && TARGET_SPE && SPE_VECTOR_MODE (mode))
+  /* The 64-bit SPE accumulator occupies a single hard register.
+     Counting it as two words would overlap the adjacent SPEFSCR.  */
+  else if (TARGET_SPE && regno == SPE_ACC_REGNO)
     reg_size = UNITS_PER_SPE_WORD;
 
   else if (ALTIVEC_REGNO_P (regno))
@@ -2004,9 +2029,9 @@ rs6000_hard_regno_mode_ok_uncached (int regno, machine_mode mode)
     return (VECTOR_MEM_ALTIVEC_OR_VSX_P (mode)
 	    || mode == V1TImode);
 
-  /* ...but GPRs can hold SIMD data on the SPE in one register.  */
-  if (SPE_SIMD_REGNO_P (regno) && TARGET_SPE && SPE_VECTOR_MODE (mode))
-    return 1;
+  /* SPE instructions refer to the accumulator as a V2SI register.  */
+  if (regno == SPE_ACC_REGNO)
+    return TARGET_SPE && mode == V2SImode;
 
   /* We cannot put non-VSX TImode or PTImode anywhere except general register
      and it must be able to fit within the register set.  */
@@ -28119,6 +28144,15 @@ rs6000_set_up_by_prologue (struct hard_reg_set_container *set)
      via PIC_OFFSET_TABLE_REGNUM.  */
   if (TARGET_TOC)
     remove_from_hard_reg_set (&set->set, Pmode, TOC_REGNUM);
+#ifdef TARGET_AMIGAOS4
+  /* __baserel_get_addr uses the incoming interface in r3 to set up r2.
+     Keep shrink wrapping from moving the prologue past either use.  */
+  if (TARGET_BASEREL && rs6000_stack_info ()->baserel_save_p)
+    {
+      add_to_hard_reg_set (&set->set, Pmode, 2);
+      add_to_hard_reg_set (&set->set, Pmode, 3);
+    }
+#endif
 }
 
 

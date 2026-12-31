@@ -203,10 +203,14 @@ ASM_OPT_ANY
 %{mbaserel:/baserel; msdata|msdata=default|msdata=sysv:/small-data}\
 %{msoft-float:/soft-float}"
 
-/* default linker specs */
+/* rs6000/t-savresfgpr keeps register save/restore routines in libgcc.a.
+   Search it after libgcc.so so -Os code gets local copies of the helpers
+   without pulling in a second unwinder.  */
 #undef REAL_LIBGCC_SPEC
 #define REAL_LIBGCC_SPEC "\
-%{static|static-libgcc: %{!use-dynld: -lgcc -lgcc_eh} %{use-dynld: -lgcc} }%{!static:%{!static-libgcc:%{!shared:%{!shared-libgcc: %{!use-dynld: -lgcc -lgcc_eh} %{use-dynld: -lgcc}}%{shared-libgcc:-lgcc}}%{shared:%{shared-libgcc:-lgcc}%{!shared-libgcc:-lgcc}}}}"
+%{static|static-libgcc:-l:libgcc.a -l:libgcc_eh.a; \
+shared|use-dynld:-lgcc -l:libgcc.a; \
+shared-libgcc:-lgcc; :-lgcc -lgcc_eh}"
 
 
 /* make newlib the default */
@@ -417,7 +421,10 @@ mcrt=default|!mcrt=*: %(link_amiga_default); \
 %{!shared:%{!r:%{!nostdlib:%{!nostartfiles:\
 %{mcrt=newlib|mcrt=clib2|mcrt=clib2-ts|mcrt=default|!mcrt=*:crtehbegin.o%s}}}}}"
 
+/* The shared unwinder calls __gthread even in C programs.  As in g++,
+   default to native threads when linking a dynamic executable.  */
 #define LINK_THREAD "\
+%{use-dynld:%{!athread=*:%{!shared:%{!r:%{!nostdlib:%{!nodefaultlibs:gthr-amigaos-native.o%s}}}}}} \
 %{pthread:%{!mcrt=clib4:%e-pthread requires -mcrt=clib4}} \
 %s%{athread=native:gthr-amigaos-native.o;athread=single:gthr-amigaos-single.o;athread=pthread:%{mcrt=clib4:gthr-amigaos-pthread.o;:%e-athread=pthread requires -mcrt=clib4}}"
 
@@ -444,7 +451,8 @@ mcrt=default|!mcrt=*: %(endfile_amiga_default); \
 /* patch 0039: pthread support in LIB_SPEC */
 #undef LIB_SPEC
 #define LIB_SPEC "\
---start-group %{pthread|athread=pthread:-lpthread} -lc --end-group"
+--start-group %{pthread|athread=pthread:-lpthread} \
+%{pg|p:%{mcrt=clib2|mcrt=clib2-ts|mcrt=clib4:-lprofile}} -lc --end-group"
 
 #undef TARGET_DEFAULT
 #define TARGET_DEFAULT 0

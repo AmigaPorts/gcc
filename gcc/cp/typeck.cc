@@ -4653,6 +4653,9 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
   tree *argarray;
   tree parm_types;
   vec<tree, va_gc> *allocated = NULL;
+#ifdef TARGET_AMIGAOS4
+  vec<tree, va_gc> *self_params = NULL;
+#endif
   tree ret;
 
   /* For Objective-C, convert any calls via a cast to OBJC_TYPE_REF
@@ -4714,17 +4717,16 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
     {
       if (TREE_CODE (function) == COMPONENT_REF && lvalue_p (original))
 	{
-	  /* Work on a copy, but do not record it in ALLOCATED: the caller
-	     owns *PARAMS and releases it to the tree vector cache itself, so
-	     releasing it here as well would put the same vector into the
-	     cache twice and hand it out to two users later on.  */
-	  vec<tree, va_gc> *new_params = vec_safe_copy (*params);
-	  vec_safe_insert (new_params, 0,
+	  /* The caller owns its argument vector.  Pass a private copy
+	     with the interface pointer to convert_arguments without
+	     changing the caller's pointer or releasing its storage.  */
+	  self_params = vec_safe_copy (*params);
+	  vec_safe_insert (self_params, 0,
 			   build1 (ADDR_EXPR,
 				   build_pointer_type (TREE_TYPE
 						       (TREE_OPERAND (original, 0))),
 				   TREE_OPERAND (original, 0)));
-	  *params = new_params;
+	  params = &self_params;
 	}
     }
 #endif
