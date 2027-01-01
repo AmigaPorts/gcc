@@ -1,4 +1,5 @@
 /* { dg-do run } */
+/* { dg-skip-if "arguments are in registers" { *-*-* } { "-mregparm*" "-msasregparm" } } */
 /* { dg-options "-O2 -w" } */
 
 /* A global register variable lives in a0, so GET must not take P there.  The
