@@ -2756,11 +2756,23 @@ m68k_asm_final_postscan_insn (FILE *, rtx_insn *insn, rtx [], int)
   enum attr_flags_valid v = get_attr_flags_valid (insn);
   if (v == FLAGS_VALID_SET)
     {
-      /* A cstore can overwrite what it has compared.  */
-      if (flags_compare_op0 != NULL_RTX
-	  && (modified_in_p (flags_compare_op0, insn)
-	      || modified_in_p (flags_compare_op1, insn)))
-	flags_compare_op0 = flags_compare_op1 = NULL_RTX;
+      /* A cstore can overwrite what the flags describe: the operands that it
+	 compared, or if an earlier insn had set the flags, the operand of
+	 that.  */
+      rtx set = single_set (insn);
+      if (set != NULL_RTX && COMPARISON_P (SET_SRC (set)))
+	{
+	  if (flags_compare_op0 != NULL_RTX
+	      && (modified_in_p (flags_compare_op0, insn)
+		  || modified_in_p (flags_compare_op1, insn)))
+	    flags_compare_op0 = flags_compare_op1 = NULL_RTX;
+	  if (flags_operand1 != NULL_RTX
+	      && modified_in_p (flags_operand1, insn))
+	    flags_operand1 = NULL_RTX;
+	  if (flags_operand2 != NULL_RTX
+	      && modified_in_p (flags_operand2, insn))
+	    flags_operand2 = NULL_RTX;
+	}
       return;
     }
   /* Comparisons use FLAGS_VALID_SET, so we can be sure we need to clear these
