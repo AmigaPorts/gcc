@@ -916,6 +916,8 @@ m68k_option_override (void)
     SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 			 param_lra_inherit_word_subregs, 0);
 
+  m68k_note_fixed_reg_options ();
+
   m68k_optimization_defaults ();
 
   SUBTARGET_OVERRIDE_OPTIONS;
@@ -1710,7 +1712,7 @@ static void
 m68k_analyze_ipa_call_saves (cgraph_node *node)
 {
   /* With -flto this sees every function before it is streamed.  */
-  m68k_note_fixed_arg_regs (node->decl);
+  m68k_note_stack_args (node->decl);
 
   if (TARGET_COLDFIRE || !m68k_ipa_callback_saves
       || m68k_get_function_kind (node->decl) != m68k_fk_normal_function)
