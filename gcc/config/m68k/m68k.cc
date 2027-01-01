@@ -253,16 +253,6 @@ m68k_predict_doloop_p (class loop *);
 static machine_mode
 m68k_preferred_doloop_mode (machine_mode mode);
 
-#ifndef TARGET_AMIGAOS
-/* Implement TARGET_INSERT_ATTRIBUTES.  */
-
-static void
-m68k_insert_attributes (tree decl, tree *)
-{
-  m68k_note_declaration (decl);
-}
-#endif
-
 /* Initialize the GCC target structure.  */
 
 #if INT_OP_GROUP == INT_OP_DOT_WORD
@@ -297,12 +287,6 @@ m68k_insert_attributes (tree decl, tree *)
 #define TARGET_ASM_OUTPUT_MI_THUNK m68k_output_mi_thunk
 #undef TARGET_ASM_CAN_OUTPUT_MI_THUNK
 #define TARGET_ASM_CAN_OUTPUT_MI_THUNK m68k_can_output_mi_thunk
-
-/* amigaos.h has its own, which calls m68k_note_declaration, too.  */
-#ifndef TARGET_AMIGAOS
-#undef TARGET_INSERT_ATTRIBUTES
-#define TARGET_INSERT_ATTRIBUTES m68k_insert_attributes
-#endif
 
 #undef TARGET_ASM_FILE_START_APP_OFF
 #define TARGET_ASM_FILE_START_APP_OFF true
@@ -6811,6 +6795,9 @@ m68k_can_output_mi_thunk (const_tree thunk, HOST_WIDE_INT, HOST_WIDE_INT,
      written, its callers see it as a function of its own.  */
   m68k_keep_stack_args (const_cast<tree> (thunk));
   m68k_keep_stack_args (const_cast<tree> (function));
+  /* FUNCTION can be an alias, and m68k_local_regparm_p asks its target.  */
+  if (cgraph_node *node = cgraph_node::get (function))
+    m68k_keep_stack_args (node->ultimate_alias_target ()->decl);
   return true;
 }
 

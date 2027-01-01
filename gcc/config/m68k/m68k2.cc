@@ -108,6 +108,9 @@ struct m68k_args
 			      arg types on a prototype/definition spelling
 			      mismatch.  */
   tree fntype; /* initial function type */
+  bool local; /* registers by m68k_local_regparm_p */
+  const_tree local_param; /* If LOCAL, the current argument in the argument
+			     types of the function itself.  */
   bool incoming; /* the current function's own parameters, not a call */
   bool sas; /* assign registers as -msasregparm does */
   bool no_fp_regs; /* FP arguments go on the stack */
@@ -276,6 +279,8 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   cum->arg_num = 0;
   cum->sas = false;
   cum->no_fp_regs = false;
+  cum->local = false;
+  cum->local_param = NULL_TREE;
   cum->helper_regs = nullptr;
   for (int i = 0; i < FIRST_PSEUDO_REGISTER; i++)
     cum->reg_arg[i] = -1;
@@ -373,27 +378,6 @@ m68k_keep_stack_args (tree decl)
 					NULL_TREE, DECL_ATTRIBUTES (decl));
 }
 
-/* Called for each declaration DECL.  If one declaration of a function has a
-   transparent union as a parameter, another can have the type of any member
-   there.  The type of the function then loses the union, but a call before
-   that, or the function itself, still passes the first member, which can
-   belong in another register or on the stack.  */
-
-void
-m68k_note_declaration (tree decl)
-{
-  if (TREE_CODE (decl) != FUNCTION_DECL)
-    return;
-  for (tree arg = TYPE_ARG_TYPES (TREE_TYPE (decl)); arg;
-       arg = TREE_CHAIN (arg))
-    if (TREE_CODE (TREE_VALUE (arg)) == UNION_TYPE
-	&& TYPE_TRANSPARENT_AGGR (TREE_VALUE (arg)))
-      {
-	m68k_keep_stack_args (decl);
-	break;
-      }
-}
-
 /* Remember on DECL, where it is defined, whether its arguments have to stay on
    the stack because of the registers.  During link-time optimization
    FIXED_REGS can't tell: a partition only has the global register variables
@@ -455,6 +439,20 @@ m68k_local_regparm_p (tree decl)
 	  && !lookup_attribute ("stkparm", TYPE_ATTRIBUTES (fntype)));
 }
 
+/* The type that is passed for an argument of type TYPE, as in assign_parms:
+   a pointer for a C++ class that is passed by reference, and the first
+   field of a transparent union.  */
+
+static const_tree
+m68k_passed_type (const_tree type)
+{
+  if (TREE_ADDRESSABLE (type))
+    return build_pointer_type (const_cast<tree> (type));
+  if (RECORD_OR_UNION_TYPE_P (type) && TYPE_TRANSPARENT_AGGR (type))
+    return TREE_TYPE (first_field (type));
+  return type;
+}
+
 /* Initialize a variable CUM of type CUMULATIVE_ARGS
  for a call to a function whose data type is FNTYPE.
  For a library call, FNTYPE is 0.  */
@@ -476,15 +474,19 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
   if (decl && fndecl_built_in_p (decl) && !m68k_explicit_regs_p (fntype))
     fntype = NULL;
 
-  /* The type of the call can have other attributes than that of the function.
-     Both sides must get the same registers.  */
-  bool local_p = fntype && m68k_local_regparm_p (decl);
-  m68k_init_arg_regs (cum, (local_p
-			    ? TREE_TYPE (cgraph_node::get (decl)
-					 ->function_symbol ()->decl)
-			    : fntype));
-  if (local_p && cum->num_of_regs == 0)
+  /* The type of the call can have other attributes and other types for the
+     arguments than that of the function, for example if one of them has a
+     transparent union, or after a cast.  So can the PARM_DECLs.  Both sides
+     must get the same registers, so take them from the type of the function
+     only; see m68k_local_function_arg.  */
+  tree local_type = NULL_TREE;
+  if (fntype && m68k_local_regparm_p (decl))
+    local_type = TREE_TYPE (cgraph_node::get (decl)->function_symbol ()->decl);
+  m68k_init_arg_regs (cum, local_type ? local_type : fntype);
+  if (local_type && cum->num_of_regs == 0)
     {
+      cum->local = true;
+      cum->local_param = TYPE_ARG_TYPES (local_type);
       cum->num_of_regs = 2;
       /* Only fp0 and fp1 are free in a function.  With arguments in them it
 	 soon has to save another one, which takes 12 bytes on the stack.  */
@@ -579,6 +581,8 @@ void m68k_function_arg_advance (cumulative_args_t cum_v,
       cum->last_arg_reg = -1;
     }
 
+  if (cum->local_param)
+    cum->local_param = TREE_CHAIN (cum->local_param);
   if (cum->current_param_type)
     cum->current_param_type = TREE_CHAIN(cum->current_param_type);
   if (cum->current_parm_decl)
@@ -704,6 +708,39 @@ m68k_note_arg_reg (struct m68k_args *cum, rtx reg)
   return reg;
 }
 
+/* Return where the argument AI goes in the call or function CUM describes, for
+   a function that m68k_local_regparm_p accepts.  The type of the function says
+   which register that is; AI only has the mode in it.  */
+
+static rtx
+m68k_local_function_arg (struct m68k_args *cum, const function_arg_info &ai)
+{
+  if (ai.end_marker_p ()
+      || !cum->local_param
+      || VOID_TYPE_P (TREE_VALUE (cum->local_param)))
+    return NULL_RTX;
+
+  const_tree type = m68k_passed_type (TREE_VALUE (cum->local_param));
+  int regno = m68k_arg_regno (cum, TYPE_MODE (type), type);
+  if (regno == -1)
+    return NULL_RTX;
+  if (ai.mode != BLKmode)
+    return gen_rtx_REG (ai.mode, regno);
+
+  /* A structure without a mode of its own, for a union with one.  A type of
+     another size is an error in the program.  */
+  int size = GET_MODE_SIZE (TYPE_MODE (type));
+  if (int_size_in_bytes (ai.type) != size)
+    return NULL_RTX;
+  machine_mode mode = size < UNITS_PER_WORD ? TYPE_MODE (type) : word_mode;
+  rtvec words = rtvec_alloc (cum->last_arg_len);
+  for (int i = 0; i < cum->last_arg_len; i++)
+    RTVEC_ELT (words, i)
+      = gen_rtx_EXPR_LIST (VOIDmode, gen_rtx_REG (mode, regno + i),
+			   GEN_INT (i * UNITS_PER_WORD));
+  return gen_rtx_PARALLEL (BLKmode, words);
+}
+
 /* A C expression that controls whether a function argument is passed
  in a register, and which register. */
 
@@ -712,6 +749,9 @@ rtx m68k_function_arg (cumulative_args_t cum_v, const function_arg_info & ai)
   DPRINTF((stderr, "m68k_function_arg %p\r\n", cum_v.p));
 
   struct m68k_args *cum = *get_cumulative_args (cum_v) ? &mycum : &othercum;
+
+  if (cum->local)
+    return m68k_note_arg_reg (cum, m68k_local_function_arg (cum, ai));
 
   tree ptype = cum->current_parm_decl ? TREE_TYPE (cum->current_parm_decl)
 	       : (cum->current_param_type ? TREE_VALUE (cum->current_param_type)
@@ -816,20 +856,6 @@ m68k_asmreg_param_regno (const_tree type, int *nregs)
   int regno = TREE_INT_CST_LOW (TREE_VALUE (TREE_VALUE (asmtree)));
   *nregs = hard_regno_nregs (regno, TYPE_MODE (type));
   return regno;
-}
-
-/* The type that is passed for an argument of type TYPE, as in assign_parms:
-   a pointer for a C++ class that is passed by reference, and the first
-   field of a transparent union.  */
-
-static const_tree
-m68k_passed_type (const_tree type)
-{
-  if (TREE_ADDRESSABLE (type))
-    return build_pointer_type (const_cast<tree> (type));
-  if (RECORD_OR_UNION_TYPE_P (type) && TYPE_TRANSPARENT_AGGR (type))
-    return TREE_TYPE (first_field (type));
-  return type;
 }
 
 /* Where the next argument, of type TYPE, goes in the call CUM describes:
