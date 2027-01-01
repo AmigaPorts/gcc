@@ -20,4 +20,4 @@ call_add (void)
   return add (x, y) + add (y, x);
 }
 
-/* { dg-final { scan-assembler-times {move\.l _?[xy],-\(%?sp\)} 4 } } */
+/* { dg-final { scan-assembler-times {move\.[lw] _?[xy],-\(%?sp\)} 4 } } */

@@ -19,5 +19,5 @@ call_add (void)
   return add (x, y) + add (1, y);
 }
 
-/* { dg-final { scan-assembler {move\.l _?x,-\(%?sp\)} } } */
+/* { dg-final { scan-assembler {move\.[lw] _?x,-\(%?sp\)} } } */
 /* { dg-final { scan-assembler-not {%?a0} } } */

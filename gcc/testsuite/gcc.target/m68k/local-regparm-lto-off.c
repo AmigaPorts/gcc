@@ -18,10 +18,11 @@ unrelated (int a)
 static int __attribute__ ((noinline, noclone))
 add (int a, int b)
 {
-  int *frame = __builtin_frame_address (0);
+  char *args = (char *) __builtin_frame_address (0) + 8;
   v++;
-  /* The saved frame pointer, the return address, A and B.  */
-  return frame[2] == a && frame[3] == b;
+  /* A and B are behind the saved frame pointer and the return address, which
+     take 4 bytes each, even with -mshort.  */
+  return *(int *) args == a && *(int *) (args + sizeof (int)) == b;
 }
 
 int
