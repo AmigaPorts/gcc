@@ -509,6 +509,8 @@ amigaos_declare_function_name (FILE *file, const char *name, tree decl)
 void
 amigaos_insert_attribute (tree decl, tree * attr)
 {
+  m68k_note_declaration (decl);
+
   /* entrypoint, saveallregs and saveds change what the prologue does, but
      not the function type as identical code folding compares it, so it
      would merge such a function with a normal one that has the same

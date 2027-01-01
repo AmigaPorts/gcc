@@ -133,7 +133,9 @@ extern bool m68k_fntypes_place_args_alike (const_tree, const_tree,
 extern char *m68k_fntype_arg_regs (const_tree, bool *);
 extern bool m68k_fntype_regparm_p (const_tree);
 extern bool m68k_explicit_regs_p (const_tree);
-extern void m68k_note_fixed_reg_options (void);
+extern void m68k_note_reg_options (void);
+extern void m68k_keep_stack_args (tree);
+extern void m68k_note_declaration (tree);
 extern void m68k_note_stack_args (tree);
 extern bool m68k_stack_entry_p (const_tree, bool);
 extern void m68k_output_stack_entry (FILE *, const_tree);

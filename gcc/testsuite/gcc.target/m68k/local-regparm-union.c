@@ -14,12 +14,28 @@ float b = 2.0f;
 int r;
 
 static int get (int *);
+static int get2 (U);
 static int getf (int, float);
 
 int __attribute__ ((noinline, noclone))
 test (int *p)
 {
   return get (p) + get (p + 1);
+}
+
+/* The other way round: the prototype and the call have the union.  */
+
+int __attribute__ ((noinline, noclone))
+test2 (int *p)
+{
+  return get2 (p) + get2 (p + 1);
+}
+
+static int __attribute__ ((noinline, noclone))
+get2 (int *p)
+{
+  r++;
+  return *p;
 }
 
 static int __attribute__ ((noinline, noclone))
@@ -45,7 +61,7 @@ testf (float f)
 int
 main (void)
 {
-  if (test (a) != 7 || testf (b) != 35 || r != 4)
+  if (test (a) != 7 || test2 (a) != 7 || testf (b) != 35 || r != 6)
     __builtin_abort ();
   return 0;
 }

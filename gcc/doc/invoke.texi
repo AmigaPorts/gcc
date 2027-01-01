@@ -28603,8 +28603,9 @@ directly from the same translation unit takes its first arguments in
 registers @code{d0}, @code{d1}, @code{a0} and @code{a1}.  That does not
 apply to a function with a @code{regparm} attribute, even
 @code{regparm (0)}, or with a parameter that is a transparent union, if one
-of these registers is fixed with @option{-ffixed-@var{reg}} or used for a
-global register variable, if a tail call can't jump to a function directly,
+of these registers is fixed with @option{-ffixed-@var{reg}}, call-saved with
+@option{-fcall-saved-@var{reg}} or used for a global register variable, if
+the function is a virtual one that needs a thunk to adjust @code{this}, if a tail call can't jump to a function directly,
 as with @option{-m68000 -mpcrel}, or on uClinux with
 @option{-fstack-limit-symbol}.  With @option{-flto} the option
 that the file with the function is compiled with counts.
