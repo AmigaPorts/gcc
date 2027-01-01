@@ -253,6 +253,16 @@ m68k_predict_doloop_p (class loop *);
 static machine_mode
 m68k_preferred_doloop_mode (machine_mode mode);
 
+#ifndef TARGET_INSERT_ATTRIBUTES
+/* Implement TARGET_INSERT_ATTRIBUTES.  */
+
+static void
+m68k_insert_attributes (tree decl, tree *)
+{
+  m68k_note_declaration (decl);
+}
+#endif
+
 /* Initialize the GCC target structure.  */
 
 #if INT_OP_GROUP == INT_OP_DOT_WORD
@@ -287,6 +297,11 @@ m68k_preferred_doloop_mode (machine_mode mode);
 #define TARGET_ASM_OUTPUT_MI_THUNK m68k_output_mi_thunk
 #undef TARGET_ASM_CAN_OUTPUT_MI_THUNK
 #define TARGET_ASM_CAN_OUTPUT_MI_THUNK m68k_can_output_mi_thunk
+
+/* amigaos.h has its own, which calls m68k_note_declaration, too.  */
+#ifndef TARGET_INSERT_ATTRIBUTES
+#define TARGET_INSERT_ATTRIBUTES m68k_insert_attributes
+#endif
 
 #undef TARGET_ASM_FILE_START_APP_OFF
 #define TARGET_ASM_FILE_START_APP_OFF true
@@ -916,7 +931,7 @@ m68k_option_override (void)
     SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 			 param_lra_inherit_word_subregs, 0);
 
-  m68k_note_fixed_reg_options ();
+  m68k_note_reg_options ();
 
   m68k_optimization_defaults ();
 
@@ -6780,14 +6795,22 @@ output_sibcall (rtx x)
    function, as with -mpcrel on the 68000: there are no GOT entries.  */
 
 static bool
-m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT, HOST_WIDE_INT,
+m68k_can_output_mi_thunk (const_tree thunk, HOST_WIDE_INT, HOST_WIDE_INT,
 			  const_tree function)
 {
   const_tree fntype = TREE_TYPE (function);
   rtx target = XEXP (DECL_RTL (const_cast<tree> (function)), 0);
-  return (!m68k_fntype_regparm_p (fntype)
-	  && !lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype))
-	  && (!TARGET_AMIGA || sibcall_operand (target, VOIDmode)));
+  if (m68k_fntype_regparm_p (fntype)
+      || lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype))
+      || (TARGET_AMIGA && !sibcall_operand (target, VOIDmode)))
+    return false;
+
+  /* The thunk expects "this" on the stack.  FUNCTION can become local later,
+     or be cloned for local callers together with its thunks.  Once THUNK is
+     written, its callers see it as a function of its own.  */
+  m68k_keep_stack_args (const_cast<tree> (thunk));
+  m68k_keep_stack_args (const_cast<tree> (function));
+  return true;
 }
 
 static void

@@ -333,64 +333,78 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 #endif
 }
 
-/* The attribute that m68k_note_stack_args gives a function.  The space keeps
+/* The attribute that m68k_keep_stack_args gives a function.  The space keeps
    it apart from those that a program can use.  */
 #define STACK_ARGS_ATTR "m68k stack args"
 
-/* What m68k_fixed_arg_regs_p says for the command line alone.  */
-static bool m68k_fixed_arg_regs_option;
+/* What m68k_no_arg_regs_p says for the command line alone.  */
+static bool m68k_no_arg_regs_option;
 
-/* Return true if -ffixed-REG or a global register variable takes one of the
-   registers that m68k_local_regparm_p would use for arguments.  */
-
-static bool
-m68k_fixed_arg_regs_p (void)
-{
-  return (fixed_regs[D0_REG] || fixed_regs[D0_REG + 1]
-	  || fixed_regs[A0_REG] || fixed_regs[A1_REG]);
-}
-
-/* Remember which registers the options fix, before there are any global
-   register variables.  */
-
-void
-m68k_note_fixed_reg_options (void)
-{
-  m68k_fixed_arg_regs_option = m68k_fixed_arg_regs_p ();
-}
-
-/* Return true if a parameter of DECL is a transparent union.  The type of the
-   function can have the type of any member there instead, from another
-   declaration, and the callers pass that.  The function takes the first
-   member, which can belong in another register or on the stack.  */
+/* Return true if one of the registers that m68k_local_regparm_p would use for
+   arguments isn't free for that: -ffixed-REG or a global register variable
+   takes it, or -fcall-saved-REG makes a function restore it, which would
+   overwrite the argument of a sibcall.  */
 
 static bool
-m68k_transparent_union_parm_p (tree decl)
+m68k_no_arg_regs_p (void)
 {
-  for (tree parm = DECL_ARGUMENTS (decl); parm; parm = DECL_CHAIN (parm))
-    if (TREE_CODE (TREE_TYPE (parm)) == UNION_TYPE
-	&& TYPE_TRANSPARENT_AGGR (TREE_TYPE (parm)))
+  for (int regno : { D0_REG, D0_REG + 1, A0_REG, A1_REG })
+    if (fixed_regs[regno] || !call_used_regs[regno])
       return true;
   return false;
 }
 
-/* Remember on DECL, where it is defined, that its arguments have to stay on
-   the stack, if that can't be seen later:
-   - During link-time optimization FIXED_REGS can't tell.  A partition only has
-     the global register variables that its own functions use, and only once it
-     has compiled the first of them, so that a caller and the function could
-     get different answers.
-   - DECL_ARGUMENTS is gone once the function has been compiled, and it is
-     missing in the other partitions.  */
+/* Remember what the options say about the registers, before there are any
+   global register variables.  */
+
+void
+m68k_note_reg_options (void)
+{
+  m68k_no_arg_regs_option = m68k_no_arg_regs_p ();
+}
+
+/* Keep the arguments of DECL on the stack, even if it is a local function.  */
+
+void
+m68k_keep_stack_args (tree decl)
+{
+  if (!lookup_attribute (STACK_ARGS_ATTR, DECL_ATTRIBUTES (decl)))
+    DECL_ATTRIBUTES (decl) = tree_cons (get_identifier (STACK_ARGS_ATTR),
+					NULL_TREE, DECL_ATTRIBUTES (decl));
+}
+
+/* Called for each declaration DECL.  If one declaration of a function has a
+   transparent union as a parameter, another can have the type of any member
+   there.  The type of the function then loses the union, but a call before
+   that, or the function itself, still passes the first member, which can
+   belong in another register or on the stack.  */
+
+void
+m68k_note_declaration (tree decl)
+{
+  if (TREE_CODE (decl) != FUNCTION_DECL)
+    return;
+  for (tree arg = TYPE_ARG_TYPES (TREE_TYPE (decl)); arg;
+       arg = TREE_CHAIN (arg))
+    if (TREE_CODE (TREE_VALUE (arg)) == UNION_TYPE
+	&& TYPE_TRANSPARENT_AGGR (TREE_VALUE (arg)))
+      {
+	m68k_keep_stack_args (decl);
+	break;
+      }
+}
+
+/* Remember on DECL, where it is defined, whether its arguments have to stay on
+   the stack because of the registers.  During link-time optimization
+   FIXED_REGS can't tell: a partition only has the global register variables
+   that its own functions use, and only once it has compiled the first of
+   them, so that a caller and the function could get different answers.  */
 
 void
 m68k_note_stack_args (tree decl)
 {
-  if (((!in_lto_p && m68k_fixed_arg_regs_p ())
-       || m68k_transparent_union_parm_p (decl))
-      && !lookup_attribute (STACK_ARGS_ATTR, DECL_ATTRIBUTES (decl)))
-    DECL_ATTRIBUTES (decl) = tree_cons (get_identifier (STACK_ARGS_ATTR),
-					NULL_TREE, DECL_ATTRIBUTES (decl));
+  if (!in_lto_p && m68k_no_arg_regs_p ())
+    m68k_keep_stack_args (decl);
 }
 
 /* Return true if DECL is a function that only this translation unit calls,
@@ -425,10 +439,9 @@ m68k_local_regparm_p (tree decl)
 
   /* All global register variables are known before the first function is
      compiled, except during link-time optimization, where the functions have
-     the attribute already.  The function itself gets here before its
-     DECL_ARGUMENTS is gone, so its callers find the attribute, too.  */
-  m68k_note_stack_args (node->decl);
-  if (m68k_fixed_arg_regs_option
+     the attribute.  */
+  if (m68k_no_arg_regs_option
+      || (!in_lto_p && m68k_no_arg_regs_p ())
       || lookup_attribute (STACK_ARGS_ATTR, DECL_ATTRIBUTES (node->decl)))
     return false;
 
