@@ -131,6 +131,30 @@ static void entryfunc(struct taskmsg *msg)
 #endif
 }
 
+#if defined (__newlib__) && USE_THREAD_SAFETYNET
+/* Newlib _exit calls this just before DOS Exit, which bypasses the end
+   of entryfunc.  The worker owns its taskmsg and Exec frees it on exit.
+   Leave task switching disabled after unlinking, as entryfunc does.  */
+extern void __gthr_morphos_worker_exit (void);
+
+void __gthr_morphos_worker_exit (void)
+{
+	struct Task *self = FindTask(NULL);
+	struct MinNode *node;
+
+	Forbid();
+	for (node = threadlist.mlh_Head; node->mln_Succ; node = node->mln_Succ) {
+		struct taskmsg *msg = (struct taskmsg *) ((char *) node
+					      - offsetof(struct taskmsg, node));
+		if (msg->task == self) {
+			noderemove(node);
+			return;
+		}
+	}
+	Permit();
+}
+#endif
+
 /* Must be called with signals locked and Forbid() */
 static int __gthr_morphos_join_generic (struct Task *task)
 {
