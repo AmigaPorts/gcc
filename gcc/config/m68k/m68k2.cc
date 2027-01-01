@@ -647,23 +647,22 @@ m68k_arg_regno (struct m68k_args * cum, machine_mode mode, const_tree type)
       if (regbegin != -1)
 	{
 	  int reg;
-	  long mask;
 
-	  look_for_reg: mask = 1 << regbegin;
-	  for (reg = 0; reg < cum->num_of_regs; reg++, mask <<= 1)
-	    if (!(cum->regs_already_used & mask))
-	      {
-		int end;
-		for (end = reg; end < cum->num_of_regs && end < reg + len; end++, mask <<= 1)
-		  if (cum->regs_already_used & mask)
-		    break;
-		if (end == reg + len)
-		  {
-		    cum->last_arg_reg = reg + regbegin;
-		    cum->last_arg_len = len;
-		    break;
-		  }
-	      }
+	look_for_reg:
+	  /* The first LEN registers in a row that are all free.  */
+	  for (reg = 0; reg < cum->num_of_regs; reg++)
+	    {
+	      int end;
+	      for (end = reg; end < cum->num_of_regs && end < reg + len; end++)
+		if (cum->regs_already_used & (1 << (regbegin + end)))
+		  break;
+	      if (end == reg + len)
+		{
+		  cum->last_arg_reg = reg + regbegin;
+		  cum->last_arg_len = len;
+		  break;
+		}
+	    }
 
 	  if (reg == cum->num_of_regs && altregbegin != -1)
 	    {
