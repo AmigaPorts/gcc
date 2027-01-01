@@ -253,7 +253,7 @@ m68k_predict_doloop_p (class loop *);
 static machine_mode
 m68k_preferred_doloop_mode (machine_mode mode);
 
-#ifndef TARGET_INSERT_ATTRIBUTES
+#ifndef TARGET_AMIGAOS
 /* Implement TARGET_INSERT_ATTRIBUTES.  */
 
 static void
@@ -299,7 +299,8 @@ m68k_insert_attributes (tree decl, tree *)
 #define TARGET_ASM_CAN_OUTPUT_MI_THUNK m68k_can_output_mi_thunk
 
 /* amigaos.h has its own, which calls m68k_note_declaration, too.  */
-#ifndef TARGET_INSERT_ATTRIBUTES
+#ifndef TARGET_AMIGAOS
+#undef TARGET_INSERT_ATTRIBUTES
 #define TARGET_INSERT_ATTRIBUTES m68k_insert_attributes
 #endif
 
