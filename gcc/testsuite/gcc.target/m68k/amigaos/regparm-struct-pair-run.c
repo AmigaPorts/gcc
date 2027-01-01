@@ -1,8 +1,8 @@
 /* { dg-do run } */
-/* { dg-options "-O2" } */
 
-/* The address of the result is in a1, so a long long that finds no pair of data
-   registers can't go in a1 and a2.  */
+/* A long long must not take a register that is in use: a1, which has the
+   address of a structure result, or one that __asm gives to another argument.
+   regparm-struct-pair.c checks the registers.  */
 
 struct pair { unsigned char h, l; };
 
@@ -29,6 +29,12 @@ four_registers (int a, long long d, long long e)
   return s;
 }
 
+__attribute__ ((noipa, regparm (4))) int
+explicit_register (register int x __asm ("d1"), long long y)
+{
+  return x - y;
+}
+
 int
 main (void)
 {
@@ -40,6 +46,8 @@ main (void)
     __builtin_abort ();
   s = four_registers (1, 0x300000004, 0x500000006);
   if (s.h != 5 || s.l != 6)
+    __builtin_abort ();
+  if (explicit_register (9, 0x300000004) != 5)
     __builtin_abort ();
   return 0;
 }
