@@ -887,6 +887,13 @@ fs::equiv_files([[maybe_unused]] const char_type* p1, const stat_type& st1,
 		[[maybe_unused]] error_code& ec)
 {
 #if ! _GLIBCXX_FILESYSTEM_IS_WINDOWS
+#ifdef __WARPOS__
+  // AmigaDOS can have one st_ino for all files of a partition, so ask it to
+  // compare the files.
+  const int same = ::__samefile(p1, p2);
+  if (same >= 0)
+    return same;
+#endif
   // For POSIX the device ID and inode number uniquely identify a file.
   return st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino;
 #else
