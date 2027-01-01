@@ -333,9 +333,12 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 #endif
 }
 
-/* The attribute that m68k_note_fixed_arg_regs gives a function.  The space
-   keeps it apart from those that a program can use.  */
-#define FIXED_ARG_REGS_ATTR "m68k fixed arg regs"
+/* The attribute that m68k_note_stack_args gives a function.  The space keeps
+   it apart from those that a program can use.  */
+#define STACK_ARGS_ATTR "m68k stack args"
+
+/* What m68k_fixed_arg_regs_p says for the command line alone.  */
+static bool m68k_fixed_arg_regs_option;
 
 /* Return true if -ffixed-REG or a global register variable takes one of the
    registers that m68k_local_regparm_p would use for arguments.  */
@@ -347,19 +350,46 @@ m68k_fixed_arg_regs_p (void)
 	  || fixed_regs[A0_REG] || fixed_regs[A1_REG]);
 }
 
-/* Remember for the link-time optimization whether an argument register is
-   fixed where DECL is defined.  There FIXED_REGS can't tell: a partition only
-   has the global register variables that its own functions use, and only once
-   it has compiled the first of them, so that a caller and the function could
-   get different answers.  */
+/* Remember which registers the options fix, before there are any global
+   register variables.  */
 
 void
-m68k_note_fixed_arg_regs (tree decl)
+m68k_note_fixed_reg_options (void)
 {
-  if (!in_lto_p
-      && m68k_fixed_arg_regs_p ()
-      && !lookup_attribute (FIXED_ARG_REGS_ATTR, DECL_ATTRIBUTES (decl)))
-    DECL_ATTRIBUTES (decl) = tree_cons (get_identifier (FIXED_ARG_REGS_ATTR),
+  m68k_fixed_arg_regs_option = m68k_fixed_arg_regs_p ();
+}
+
+/* Return true if a parameter of DECL is a transparent union.  The type of the
+   function can have the type of any member there instead, from another
+   declaration, and the callers pass that.  The function takes the first
+   member, which can belong in another register or on the stack.  */
+
+static bool
+m68k_transparent_union_parm_p (tree decl)
+{
+  for (tree parm = DECL_ARGUMENTS (decl); parm; parm = DECL_CHAIN (parm))
+    if (TREE_CODE (TREE_TYPE (parm)) == UNION_TYPE
+	&& TYPE_TRANSPARENT_AGGR (TREE_TYPE (parm)))
+      return true;
+  return false;
+}
+
+/* Remember on DECL, where it is defined, that its arguments have to stay on
+   the stack, if that can't be seen later:
+   - During link-time optimization FIXED_REGS can't tell.  A partition only has
+     the global register variables that its own functions use, and only once it
+     has compiled the first of them, so that a caller and the function could
+     get different answers.
+   - DECL_ARGUMENTS is gone once the function has been compiled, and it is
+     missing in the other partitions.  */
+
+void
+m68k_note_stack_args (tree decl)
+{
+  if (((!in_lto_p && m68k_fixed_arg_regs_p ())
+       || m68k_transparent_union_parm_p (decl))
+      && !lookup_attribute (STACK_ARGS_ATTR, DECL_ATTRIBUTES (decl)))
+    DECL_ATTRIBUTES (decl) = tree_cons (get_identifier (STACK_ARGS_ATTR),
 					NULL_TREE, DECL_ATTRIBUTES (decl));
 }
 
@@ -388,12 +418,18 @@ m68k_local_regparm_p (tree decl)
   if (M68K_OFFSETS_MUST_BE_WITHIN_SECTIONS_P && opt_fstack_limit_symbol_arg)
     return false;
 
-  /* Outside of link-time optimization all global register variables are known
-     before the first function is compiled.  */
-  if (in_lto_p
-      ? lookup_attribute (FIXED_ARG_REGS_ATTR,
-			  DECL_ATTRIBUTES (node->decl)) != NULL_TREE
-      : m68k_fixed_arg_regs_p ())
+  /* A sibcall needs a0 or a1 for the address of the function then, and with
+     arguments in both of them, a musttail call would be an error.  */
+  if (m68k_symbolic_jump == NULL)
+    return false;
+
+  /* All global register variables are known before the first function is
+     compiled, except during link-time optimization, where the functions have
+     the attribute already.  The function itself gets here before its
+     DECL_ARGUMENTS is gone, so its callers find the attribute, too.  */
+  m68k_note_stack_args (node->decl);
+  if (m68k_fixed_arg_regs_option
+      || lookup_attribute (STACK_ARGS_ATTR, DECL_ATTRIBUTES (node->decl)))
     return false;
 
   /* An explicit regparm (0) keeps the arguments on the stack, too.  */
