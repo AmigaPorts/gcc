@@ -2,16 +2,16 @@
 /* { dg-options "-O2 -m68000 -fomit-frame-pointer -fdump-tree-lim2-details" } */
 /* { dg-additional-options "--param=lim-speculative-member-loads=1" { target { ! *-*-amigaos* } } } */
 
-/* Every iteration accesses *S, so the loads of the other members can't trap
-   and leave the loop, although they are conditional.  */
+/* Every iteration accesses S->pos, so the loads of the members in front of it
+   can't trap and leave the loop, although they are conditional.  */
 
 struct state
 {
-  int pos;
-  int max;
   unsigned mask;
   unsigned short *head;
   unsigned char *window;
+  int pos;
+  int max;
 };
 
 void

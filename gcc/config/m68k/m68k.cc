@@ -878,8 +878,8 @@ m68k_option_override (void)
 #if defined(TARGET_AMIGAOS)
   /* An access to (d16,An) takes 8 clocks more than a register for a word on
      the 68000, and 12 for a long.  Other systems such as GNU/Linux and NetBSD
-     can have memory protection, where a load of a member that the program
-     didn't allocate can trap.  */
+     can have memory protection, where a page in the middle of a structure
+     can be unreadable.  */
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       param_lim_speculative_member_loads, 1);
 #endif

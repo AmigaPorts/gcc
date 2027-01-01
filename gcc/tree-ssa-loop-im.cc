@@ -1117,6 +1117,8 @@ struct always_accessed
   tree type;
   /* The alignment that the access expects of the structure.  */
   unsigned int align;
+  /* Where the access ends, in bits from the start of the structure.  */
+  HOST_WIDE_INT end;
   /* The outermost loop where every iteration does such an access.  */
   class loop *loop;
 };
@@ -1126,18 +1128,27 @@ static hash_map<always_accessed_hash, vec<always_accessed> >
   *always_accessed_structs;
 
 /* If REF is a member of the structure that an SSA name points to, return
-   the name, and set *TYPE to the type of the structure and *ALIGN to the
-   alignment that REF expects of it.  Otherwise return null.  */
+   the name, and set *TYPE to the type of the structure, *ALIGN to the
+   alignment that REF expects of it and *END to the end of REF in bits from
+   its start.  Otherwise return null.  */
 
 static tree
-pointed_to_struct (tree ref, tree *type, unsigned int *align)
+pointed_to_struct (tree ref, tree *type, unsigned int *align,
+		   HOST_WIDE_INT *end)
 {
-  if (TREE_CODE (ref) != COMPONENT_REF)
+  HOST_WIDE_INT offset, size;
+  bool reverse;
+  /* An access without a size doesn't show that there is any memory.  */
+  if (TREE_CODE (ref) != COMPONENT_REF
+      || !get_ref_base_and_extent_hwi (ref, &offset, &size, &reverse)
+      || size == 0)
     return NULL_TREE;
+  *end = offset + size;
   while (TREE_CODE (ref) == COMPONENT_REF && !TREE_OPERAND (ref, 2))
     {
       ref = TREE_OPERAND (ref, 0);
-      /* A union may be allocated with the size of the member in use.  */
+      /* Leave unions alone.  One may be allocated with the size of the member
+	 in use; the end of the access covers that, but this is safer.  */
       if (TREE_CODE (TREE_TYPE (ref)) != RECORD_TYPE)
 	return NULL_TREE;
     }
@@ -1180,30 +1191,39 @@ has_volatile_access_p (function *fun)
 
 /* Record in ALWAYS_ACCESSED_STRUCTS that every iteration of LOOP accesses a
    structure of TYPE that BASE points to and that has the alignment ALIGN.
-   INNER is the loop that the access is in.  */
+   The access is in the loop INNER and ends at END.  */
 
 static void
 record_always_accessed (tree base, tree type, unsigned int align,
-			class loop *loop, class loop *inner)
+			HOST_WIDE_INT end, class loop *loop,
+			class loop *inner)
 {
   for (class loop *l = inner; ; l = loop_outer (l))
     {
       vec<always_accessed> &accesses
 	= always_accessed_structs->get_or_insert ({ base, l->num });
-      always_accessed *found = NULL;
-      for (always_accessed &access : accesses)
-	if (access.type == type && access.align == align)
-	  {
-	    found = &access;
-	    break;
-	  }
-      if (!found)
-	accesses.safe_push ({ type, align, loop });
-      else if (found->loop == loop || flow_loop_nested_p (found->loop, loop))
-	/* The loops from here to LOOP have that access, too.  */
-	return;
-      else
-	found->loop = loop;
+      /* Drop what the new access covers.  What remains for a type and an
+	 alignment ends earlier the further out its loop is, so there are not
+	 more of them than nested loops.  */
+      for (unsigned int i = 0; i < accesses.length (); )
+	{
+	  const always_accessed &access = accesses[i];
+	  if (access.type != type || access.align != align)
+	    i++;
+	  else if (access.end >= end
+		   && (access.loop == loop
+		       || flow_loop_nested_p (access.loop, loop)))
+	    /* The loops from here to LOOP have that access, too, or one that
+	       covers it.  */
+	    return;
+	  else if (access.end <= end
+		   && (access.loop == loop
+		       || flow_loop_nested_p (loop, access.loop)))
+	    accesses.unordered_remove (i);
+	  else
+	    i++;
+	}
+      accesses.safe_push ({ type, align, end, loop });
       if (l == loop)
 	return;
     }
@@ -1238,9 +1258,10 @@ find_always_accessed_structs (void)
 	    {
 	      tree type;
 	      unsigned int align;
-	      tree base = pointed_to_struct (ref, &type, &align);
+	      HOST_WIDE_INT end;
+	      tree base = pointed_to_struct (ref, &type, &align, &end);
 	      if (base)
-		record_always_accessed (base, type, align, loop,
+		record_always_accessed (base, type, align, end, loop,
 					bb->loop_father);
 	    }
 	}
@@ -1249,8 +1270,10 @@ find_always_accessed_structs (void)
 
 /* STMT may not be executed in every iteration.  If it only loads a member of
    a structure, return the outermost loop where every iteration accesses the
-   same structure, so that the load can't trap before it or before a loop
-   between the two.  Otherwise return null.  */
+   same structure at or behind the end of that member, so that the load can't
+   trap before it or before a loop between the two.  An access in front of the
+   member is not enough: the structure can be allocated with the size of an
+   older version that doesn't have the member.  Otherwise return null.  */
 
 static class loop *
 nontrapping_load_loop (gimple *stmt)
@@ -1264,9 +1287,14 @@ nontrapping_load_loop (gimple *stmt)
     return NULL;
   tree type;
   unsigned int align;
-  tree base = pointed_to_struct (rhs, &type, &align);
+  HOST_WIDE_INT end;
+  tree base = pointed_to_struct (rhs, &type, &align, &end);
   if (!base)
     return NULL;
+  /* The load of a bit-field can read all of the aligned unit that it is in,
+     see bit_field_mode_iterator.  */
+  if (DECL_BIT_FIELD_TYPE (TREE_OPERAND (rhs, 1)))
+    end = ROUND_UP (end, MAX (BIGGEST_ALIGNMENT, BITS_PER_WORD));
   /* STMT may leave only some of the loops.  An access outside of its own loop
      could then be before its new place, with a call in between that frees the
      structure.  One in the loop always follows it.  */
@@ -1280,6 +1308,7 @@ nontrapping_load_loop (gimple *stmt)
   for (const always_accessed &access : *accesses)
     if (access.type == type
 	&& access.align >= align
+	&& access.end >= end
 	&& (!outermost || flow_loop_nested_p (access.loop, outermost)))
       outermost = access.loop;
   return outermost;

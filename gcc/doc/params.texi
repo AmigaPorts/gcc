@@ -513,9 +513,10 @@ The minimum cost of an expensive expression in the loop invariant motion pass.
 @paindex lim-speculative-member-loads
 @item lim-speculative-member-loads
 If this is 1, loop invariant motion moves a conditional load of a structure
-member out of a loop if every iteration accesses another member of the same
-structure, because the load can't trap then.  This assumes that a pointer to
-a structure points to memory for all of it.  Members of unions are left alone.
+member out of a loop if every iteration has an access to the same structure
+that ends at or behind the end of that member, or of the word around it for a
+bit-field.  This assumes that all memory from the start of the structure to the
+end of that access can be read.  Members of unions are left alone.
 The default is 1 on AmigaOS for m68k and 0 on all other targets.
 It has no effect in functions that are optimized for size, have a volatile
 access or a volatile @code{asm}, or are compiled with AddressSanitizer,
