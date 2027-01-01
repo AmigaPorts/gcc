@@ -8,9 +8,9 @@
 
 struct state
 {
-  int count;
-  int step;
   double value;
+  int step;
+  int count;
 };
 
 double

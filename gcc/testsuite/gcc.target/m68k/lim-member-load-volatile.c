@@ -7,9 +7,9 @@
 
 struct state
 {
+  int data;
   int count;
   volatile int ready;
-  int data;
 };
 
 extern volatile int ready;

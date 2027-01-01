@@ -4,8 +4,8 @@
 
 struct state
 {
-  int first;
   int second;
+  int first;
 };
 
 extern void release (struct state *);

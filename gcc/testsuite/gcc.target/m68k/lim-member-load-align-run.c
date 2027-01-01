@@ -6,7 +6,7 @@
    condition does not: it must stay there, or it is an address error on the
    68000.  */
 
-struct state { int first, second; };
+struct state { int second, first; };
 typedef struct state unaligned_state __attribute__ ((aligned (1)));
 
 int __attribute__ ((noinline, noclone))

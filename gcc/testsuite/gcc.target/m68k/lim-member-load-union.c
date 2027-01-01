@@ -47,4 +47,27 @@ sum_tagged (struct tagged *t, char *p, int n)
   return s;
 }
 
+/* Here the access in every iteration is behind VALUE, but unions are left alone
+   in any case.  */
+
+union pair
+{
+  struct { int value; int last; } x;
+  struct { int value; int last; } y;
+};
+
+int
+sum_behind (union pair *v, char *p, int n)
+{
+  int s = 0;
+  do
+    {
+      v->x.last++;
+      if (*p++)
+	s += v->y.value;
+    }
+  while (--n);
+  return s;
+}
+
 /* { dg-final { scan-tree-dump-not "Moving statement \[^\n\]*value" "lim2" } } */

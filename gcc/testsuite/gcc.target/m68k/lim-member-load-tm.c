@@ -10,8 +10,8 @@
 
 struct state
 {
-  int sum;
   int step;
+  int sum;
 };
 
 void
