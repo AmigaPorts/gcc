@@ -8029,14 +8029,53 @@ m68k_macro_fusion_p (void)
   return m68k_sched_cpu == CPU_M68060;
 }
 
+/* Return true if PREV and CURR are neighbors in the ror.w, swap, ror.w of a
+   byte swap, see bswapsi2.  */
+
+static bool
+m68k_byte_swap_pair_p (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx reg[2];
+  machine_mode mode[2];
+  for (int i = 0; i < 2; i++)
+    {
+      rtx set = single_set (i == 0 ? prev : curr);
+      if (!set
+	  || (GET_CODE (SET_SRC (set)) != ROTATE
+	      && GET_CODE (SET_SRC (set)) != ROTATERT))
+	return false;
+      reg[i] = XEXP (SET_SRC (set), 0);
+      mode[i] = GET_MODE (SET_SRC (set));
+      rtx count = XEXP (SET_SRC (set), 1);
+      if (!REG_P (reg[i])
+	  || !reg_overlap_mentioned_p (reg[i], SET_DEST (set))
+	  || !CONST_INT_P (count)
+	  || INTVAL (count) != (mode[i] == SImode ? 16 : 8))
+	return false;
+    }
+  return (REGNO (reg[0]) == REGNO (reg[1])
+	  && ((mode[0] == HImode && mode[1] == SImode)
+	      || (mode[0] == SImode && mode[1] == HImode)));
+}
+
 /* TARGET_SCHED_MACRO_FUSION_PAIR_P.  Keep a branch that compares a
    register with zero right after the insn that sets the register and the
    flags, so that final takes the flags from that insn
-   (m68k_find_flags_value) rather than testing the register again.  */
+   (m68k_find_flags_value) rather than testing the register again.
+
+   FIXME: also keep the three insns of a byte swap together, only for Emu68,
+   the JIT of the PiStorm: it translates them to a single rev, but not if the
+   scheduler mixes two byte swaps.  That made programs with many of them up
+   to three times slower there (m68k-amigaos-gcc#560).  A real 68060 neither
+   gains nor loses, because the last ror.w pairs with the insn behind it.
+   Remove this when Emu68 finds byte swaps that are mixed.  */
 
 static bool
 m68k_macro_fusion_pair_p (rtx_insn *prev, rtx_insn *curr)
 {
+  if (m68k_byte_swap_pair_p (prev, curr))
+    return true;
+
   if (!any_condjump_p (curr))
     return false;
 
