@@ -1336,6 +1336,31 @@ want_inline_function_to_all_callers_p (struct cgraph_node *node, bool cold)
     return false;
   if (!cold && !has_hot_call)
     return false;
+#ifdef TARGET_M68K
+  /* On the 68040 and 68060, eliminating a single out-of-line copy can
+     make the caller save more registers even when it bypasses the call.
+     Do not more than double the caller for an infrequent call just to
+     remove that copy.  Leave recursive groups and split functions to
+     the ordinary inliner, as well as calls with profile feedback.  */
+  cgraph_edge *e = node->callers;
+  if ((m68k_tune == u68040 || m68k_tune == u68060)
+      && e && !e->next_caller && !node->has_aliases_p ()
+      && !node->split_part && !ipa_fn_summaries->get (node)->scc_no
+      && !e->caller->inlined_to
+      && !opt_for_fn (e->caller->decl, optimize_size)
+      && e->caller->count.quality () < AFDO
+      && !DECL_DECLARED_INLINE_P (node->decl)
+      && !DECL_DISREGARD_INLINE_LIMITS (node->decl)
+      && !lookup_attribute ("flatten", DECL_ATTRIBUTES (e->caller->decl))
+      && e->sreal_frequency () < sreal (1) / 2)
+    {
+      int growth = estimate_edge_growth (e);
+      if (growth > inline_insns_auto (e->caller, false, false)
+	  && growth > ipa_size_summaries->get (e->caller)->size
+	  && !big_speedup_p (e))
+	return false;
+    }
+#endif
   return true;
 }
 
