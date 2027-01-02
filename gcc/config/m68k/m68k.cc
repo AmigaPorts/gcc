@@ -2671,8 +2671,14 @@ m68k_find_flags_value (rtx op0, rtx op1, rtx_code code)
   machine_mode mode = GET_MODE (op0);
   if (op1 != CONST0_RTX (mode))
     return UNKNOWN;
-  /* Comparisons against 0 with these two should have been optimized out.  */
-  gcc_assert (code != LTU && code != GEU);
+  /* The register allocator can replace a register by 0, which leaves an
+     unsigned comparison with 0.  Only a tst clears the carry for that.  */
+  if (code == LTU || code == GEU)
+    return UNKNOWN;
+  if (code == LEU)
+    code = EQ;
+  else if (code == GTU)
+    code = NE;
   if (flags_valid == FLAGS_VALID_NOOV && (code == GT || code == LE))
     return UNKNOWN;
   if (rtx_equal_p (flags_operand1, op0) || rtx_equal_p (flags_operand2, op0))
