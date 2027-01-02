@@ -2510,6 +2510,7 @@ m68k*-*-amigaos*)
 	extra_options="${extra_options} m68k/amigaos.opt"
 	extra_gcc_objs="driver-amigaos.o"
 	gnu_ld=yes
+	default_use_cxa_atexit=yes
 	CFLAGS="-Os"
 	case ${enable_threads} in
 	yes | amigaos)

@@ -664,6 +664,12 @@ extern const char *amigaos_crt_check (int argc, const char **argv);
 #define CTORS_SECTION_ASM_OP	"\t.section\t.list___CTOR_LIST__"
 #define DTORS_SECTION_ASM_OP	"\t.section\t.list___DTOR_LIST__"
 
+/* Destroy static objects in the reverse order of their construction.  The
+   C runtimes call the atexit functions before __DTOR_LIST__, so register
+   the destructors of global objects with atexit too.  Use atexit itself:
+   __cxa_atexit needs __dso_handle, which only libnix defines.  */
+#define TARGET_CXX_USE_ATEXIT_FOR_CXA_ATEXIT hook_bool_void_true
+
 
 /* Here are three prefixes that are used by asm_fprintf to
  facilitate customization for alternate assembler syntaxes.
