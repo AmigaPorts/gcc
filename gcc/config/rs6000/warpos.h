@@ -153,7 +153,7 @@
 #define LIB_SPEC                                                       \
   "%{!woslibs:-lgccwos -lm -lglosswos -lcwos -lglosswos -lgccwos} "    \
   "%{woslibs:-lSDL_mixer -lmad -lFLAC -lvorbisfile -lvorbis -logg "    \
-  "-lmikmod -lSDL_ttf -lfreetype -lbz2 -lSDL_Image -ltiff -lpng "      \
+  "-lmikmod -lSDL_ttf -lfreetype -lbz2 -lSDL_image -lwebp -ltiff -lpng " \
   "-lz -ljpeg -lSDL -lm -lgccwos -lglosswos -lcwos -lglosswos}"
 
 #undef SUBTARGET_EXTRA_SPECS
@@ -172,3 +172,10 @@
 /* The WarpOS runtime needs emulated TLS.  */
 #undef HAVE_AS_TLS
 #define HAVE_AS_TLS 0
+
+/* Destroy static objects in the reverse order of their construction.  The
+   startup code runs .dtors before the functions registered with atexit, so
+   register the destructors of global objects with atexit too.  Use atexit
+   itself: __cxa_atexit needs __dso_handle, which the startup code does not
+   define.  */
+#define TARGET_CXX_USE_ATEXIT_FOR_CXA_ATEXIT hook_bool_void_true

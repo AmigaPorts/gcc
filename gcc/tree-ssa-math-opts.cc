@@ -2721,6 +2721,109 @@ convert_expand_mult_copysign (gimple *stmt, gimple_stmt_iterator *gsi)
   return false;
 }
 
+/* Return true if OP is the result of an operation other than a load or a
+   conversion.  Look through conversions that do not extend: they can hide
+   such an operation.  */
+
+static bool
+computed_p (tree op)
+{
+  while (TREE_CODE (op) == SSA_NAME)
+    {
+      gimple *def = SSA_NAME_DEF_STMT (op);
+      if (!is_gimple_assign (def) || gimple_assign_single_p (def))
+	return false;
+
+      if (!CONVERT_EXPR_CODE_P (gimple_assign_rhs_code (def)))
+	return true;
+
+      tree inner = gimple_assign_rhs1 (def);
+      if (!INTEGRAL_TYPE_P (TREE_TYPE (inner))
+	  || (TYPE_PRECISION (TREE_TYPE (inner))
+	      < TYPE_PRECISION (TREE_TYPE (op))))
+	return false;
+      op = inner;
+    }
+
+  return true;
+}
+
+/* Return true if OP is a value with a variable mask, so that only its range
+   tells that it is narrow, and neither of the two is computed.  */
+
+static bool
+variable_mask_p (tree op)
+{
+  while (TREE_CODE (op) == SSA_NAME)
+    {
+      gimple *def = SSA_NAME_DEF_STMT (op);
+      if (!is_gimple_assign (def))
+	return false;
+
+      enum tree_code code = gimple_assign_rhs_code (def);
+      if (code == BIT_AND_EXPR)
+	return (!computed_p (gimple_assign_rhs1 (def))
+		&& !computed_p (gimple_assign_rhs2 (def)));
+
+      if (!CONVERT_EXPR_CODE_P (code))
+	return false;
+
+      tree inner = gimple_assign_rhs1 (def);
+      if (!INTEGRAL_TYPE_P (TREE_TYPE (inner))
+	  || (TYPE_PRECISION (TREE_TYPE (inner))
+	      < TYPE_PRECISION (TREE_TYPE (op))))
+	return false;
+      op = inner;
+    }
+
+  return false;
+}
+
+/* Return true if the only use of OP is as the offset of a pointer that is
+   only dereferenced, and at a constant offset.  */
+
+static bool
+only_address_offset_p (tree op)
+{
+  use_operand_p use_p;
+  gimple *use_stmt;
+  if (!single_imm_use (op, &use_p, &use_stmt)
+      || !is_gimple_assign (use_stmt)
+      || gimple_assign_rhs_code (use_stmt) != POINTER_PLUS_EXPR)
+    return false;
+
+  tree ptr = gimple_assign_lhs (use_stmt);
+  if (TREE_CODE (ptr) != SSA_NAME)
+    return false;
+
+  imm_use_iterator iter;
+  FOR_EACH_IMM_USE_FAST (use_p, iter, ptr)
+    {
+      use_stmt = USE_STMT (use_p);
+      if (is_gimple_debug (use_stmt))
+	continue;
+      if (!gimple_assign_single_p (use_stmt))
+	return false;
+
+      tree ref = gimple_assign_rhs1 (use_stmt);
+      if (gimple_store_p (use_stmt))
+	{
+	  if (ref == ptr)
+	    return false;
+	  ref = gimple_assign_lhs (use_stmt);
+	}
+      for (; handled_component_p (ref); ref = TREE_OPERAND (ref, 0))
+	if ((TREE_CODE (ref) == ARRAY_REF
+	     || TREE_CODE (ref) == ARRAY_RANGE_REF)
+	    && TREE_CODE (TREE_OPERAND (ref, 1)) != INTEGER_CST)
+	  return false;
+      if (TREE_CODE (ref) != MEM_REF || TREE_OPERAND (ref, 0) != ptr)
+	return false;
+    }
+
+  return true;
+}
+
 /* Process a single gimple statement STMT, which has a MULT_EXPR as
    its rhs, and try to convert it into a WIDEN_MULT_EXPR.  The return
    value is true iff we converted the statement.  */
@@ -2742,6 +2845,21 @@ convert_mult_to_widen (gimple *stmt, gimple_stmt_iterator *gsi)
     return false;
 
   if (!is_widening_mult_p (stmt, &type1, &rhs1, &type2, &rhs2))
+    return false;
+
+  /* A multiplication by a power of two becomes a shift.  If only the range
+     of a value with a variable mask makes it narrow, a widening multiplication
+     would truncate and extend it before that for nothing.  For other values
+     the truncation can narrow the operations before it or replace a mask.  If
+     there is another variable in the address, the opaque result keeps the
+     address in a better form.  If the result takes two words, the extension
+     tells that the high one is zero.  */
+  if (TREE_CODE (rhs2) == INTEGER_CST
+      && integer_pow2p (rhs2)
+      && TYPE_PRECISION (TREE_TYPE (rhs1)) > TYPE_PRECISION (type1)
+      && TYPE_PRECISION (type) <= BITS_PER_WORD
+      && variable_mask_p (gimple_assign_rhs1 (stmt))
+      && only_address_offset_p (gimple_assign_lhs (stmt)))
     return false;
 
   /* if any one of rhs1 and rhs2 is subject to abnormal coalescing,

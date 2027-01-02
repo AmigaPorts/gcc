@@ -3175,6 +3175,7 @@ powerpc-*-warpos*)
 	extra_parts=""
 	tmake_file="${tmake_file} rs6000/t-fprules rs6000/t-ppccomm rs6000/t-warpos"
 	use_gcc_tgmath=yes
+	default_use_cxa_atexit=yes
 	;;
 powerpc-*-rtems*)
 	tm_file="rs6000/biarch64.h ${tm_file} elfos.h gnu-user.h freebsd-spec.h newlib-stdint.h rs6000/sysv4.h rs6000/rtems.h rtems.h"

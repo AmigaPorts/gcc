@@ -48,7 +48,7 @@ typedef struct
     {
       struct SignalSemaphorePPC sem;
       uint8_t recursive;
-      uint8_t initialized;
+      uint8_t state;
       unsigned int acquired;
     } i;
   } u;
@@ -187,6 +187,99 @@ __gthread_once (__gthread_once_t *once, void (*func) (void))
 
 /******************************************************************************/
 
+/* Memory that can outlive the thread that asks for it.
+
+   AllocVecPPC takes memory from the pools of the calling task, and WarpOS
+   frees those when the task ends.  So whatever a thread can leave behind
+   for others comes from a pool of the task that was there before the first
+   thread.  Any task can use a pool, WarpOS does the locking.  */
+static APTR shared_pool;
+static struct TaskPPC *shared_owner;
+static __gthread_once_t shared_once = __GTHREAD_ONCE_INIT;
+
+static void
+init_shared (void)
+{
+  /* For a program that was started from a shell this task can live until the
+     shell is closed.  A puddle stays as long as one block in it is used, and
+     WarpOS 16.1 keeps even an empty one until the task ends.  So keep them
+     small.  */
+  shared_owner = FindTaskPPC (NULL);
+  shared_pool = CreatePoolPPC (MEMF_PUBLIC, 0x1000, 0x800);
+}
+
+static void *
+alloc_shared (ULONG size)
+{
+  void *mem = AllocPooledPPC (shared_pool, size);
+  if (mem)
+    memset (mem, 0, size);
+  return mem;
+}
+
+static void
+free_shared (void *mem, ULONG size)
+{
+  FreePooledPPC (shared_pool, mem, size);
+}
+
+/******************************************************************************/
+
+/* What to free with the semaphore of a mutex.  */
+enum
+{
+  SEM_NONE,	/* Not initialized.  */
+  SEM_WARPOS,	/* The block of InitSemaphorePPC.  */
+  SEM_SHARED	/* Our own block.  */
+};
+
+/* A semaphore needs a block of 32 bytes that is aligned to 32.  The word
+   before it points to the start of the allocation.  */
+#define SEM_BLOCK 32
+#define SEM_BLOCK_ALLOC (SEM_BLOCK + SEM_BLOCK - 1 + sizeof (APTR))
+
+/* InitSemaphorePPC of WarpOS 16.1 takes the block with AllocVecPPC, so it is
+   gone when the calling thread ends.  A mutex can be used longer than that.
+   So for a thread do the work of InitSemaphorePPC here, with a shared block.
+   Return what to free, or SEM_NONE if there is no memory.  */
+static int
+init_semaphore (struct SignalSemaphorePPC *sem)
+{
+  /* WarpOS requires zeroed input.  */
+  memset (sem, 0, sizeof (*sem));
+
+  if (!shared_pool || FindTaskPPC (NULL) == shared_owner)
+    return InitSemaphorePPC (sem) == SSPPC_SUCCESS ? SEM_WARPOS : SEM_NONE;
+
+  char *mem = (char *) alloc_shared (SEM_BLOCK_ALLOC);
+  if (!mem)
+    return SEM_NONE;
+  char *block = (char *) (((ULONG) mem + sizeof (APTR) + SEM_BLOCK - 1)
+			  & -SEM_BLOCK);
+  ((APTR *) block)[-1] = mem;
+
+  struct MinList *queue = &sem->ssppc_SS.ss_WaitQueue;
+  queue->mlh_Head = (struct MinNode *) &queue->mlh_Tail;
+  queue->mlh_TailPred = (struct MinNode *) &queue->mlh_Head;
+  sem->ssppc_SS.ss_QueueCount = -1;
+  sem->ssppc_reserved = block;
+  return SEM_SHARED;
+}
+
+static void
+free_semaphore (struct SignalSemaphorePPC *sem, int state)
+{
+  if (state == SEM_SHARED)
+    {
+      free_shared (((APTR *) sem->ssppc_reserved)[-1], SEM_BLOCK_ALLOC);
+      sem->ssppc_reserved = NULL;
+    }
+  else if (state == SEM_WARPOS)
+    FreeSemaphorePPC (sem);
+}
+
+/******************************************************************************/
+
 /* We keep the entries of each key organized as a single linked list */
 struct keyentry
 {
@@ -203,21 +296,22 @@ struct key
   void (*destroy) (void *);
 };
 
+/* The number of keys that need no array of their own.  */
+#define FIRST_KEYS 12
+
 typedef struct
 {
   struct SignalSemaphorePPC sem;
 
   /* Each key is a single slot */
   struct key *keys;
+  struct key first_keys[FIRST_KEYS];
 
   /* How many new keys */
   int num_key_entries;
 
   /* How many keys are allocated in total */
   int num_key_entries_allocated;
-
-  /* Pool from which all key entries are allocated */
-  APTR keyentry_pool;
 
   int num_threads;
 } keystore_t;
@@ -230,14 +324,16 @@ static __gthread_once_t keystore_once = __GTHREAD_ONCE_INIT;
  */
 static void init_keystore(void)
 {
+  __gthread_once (&shared_once, init_shared);
+  if (!shared_pool)
+    return;
   if (!(keystore = (keystore_t *)AllocVecPPC (sizeof(*keystore), MEMF_CLEAR, 0L)))
     return;
   if (InitSemaphorePPC (&keystore->sem) == SSPPC_SUCCESS)
     {
-      keystore->keyentry_pool = CreatePoolPPC (MEMF_PUBLIC, 0x100000, 0x50000);
-      if (keystore->keyentry_pool)
-	return;
-      FreeSemaphorePPC (&keystore->sem);
+      keystore->keys = keystore->first_keys;
+      keystore->num_key_entries_allocated = FIRST_KEYS;
+      return;
     }
   FreeVecPPC (keystore);
   keystore = NULL;
@@ -257,16 +353,15 @@ int __gthread_key_create (__gthread_key_t *__key, void (*destroy) (void *))
       struct key *new_keys;
       int new_num_key_entries_allocated = keystore->num_key_entries_allocated * 2 + 4;
 
-      if (!(new_keys = (struct key *)AllocVecPPC (sizeof(*new_keys) * new_num_key_entries_allocated, 0, 0L)))
+      /* The thread that creates a key can end before the others do.  */
+      if (!(new_keys = (struct key *)alloc_shared (sizeof(*new_keys) * new_num_key_entries_allocated)))
 	{
 	  ReleaseSemaphorePPC (&keystore->sem);
 	  return ENOMEM;
 	}
-      if (keystore->keys)
-	{
-	  memcpy (new_keys, keystore->keys, keystore->num_key_entries * sizeof(*new_keys));
-	  FreeVecPPC (keystore->keys);
-	}
+      memcpy (new_keys, keystore->keys, keystore->num_key_entries * sizeof(*new_keys));
+      if (keystore->keys != keystore->first_keys)
+	free_shared (keystore->keys, keystore->num_key_entries_allocated * sizeof(*new_keys));
       keystore->keys = new_keys;
       keystore->num_key_entries_allocated = new_num_key_entries_allocated;
     }
@@ -289,7 +384,7 @@ __gthread_key_delete (__gthread_key_t __key)
     {
       keyentry_t *entry = key->first;
       key->first = entry->next;
-      FreePooledPPC (keystore->keyentry_pool, entry, sizeof (*entry));
+      free_shared (entry, sizeof (*entry));
     }
   key->destroy = NULL;
 
@@ -342,7 +437,7 @@ __gthread_setspecific (__gthread_key_t __key, const void *__v)
   if (!(entry = find_keyentry(__key.id, this_task)))
     {
       /* Specific not found for this task, allocate a new entry */
-      if (!(entry = (keyentry_t *)AllocPooledPPC(keystore->keyentry_pool, sizeof(keyentry_t))))
+      if (!(entry = (keyentry_t *)alloc_shared (sizeof (keyentry_t))))
 	{
 	  ReleaseSemaphorePPC (&keystore->sem);
 	  return ENOMEM;
@@ -359,17 +454,44 @@ __gthread_setspecific (__gthread_key_t __key, const void *__v)
 
 /******************************************************************************/
 
+/* Make sure that a mutex has its semaphore before it is locked.
+
+   libstdc++ has static mutexes with a destructor, such as the one of the
+   global locale.  Static objects that are destructed later can still use
+   them, so locking a destroyed mutex has to work: make its semaphore again.
+   This also gives a second chance to a mutex that got no memory when it was
+   made.  Return zero if there is no memory.  */
+static int
+mutex_ready (__internal_gthread_mutex_t *mx)
+{
+  static int busy;
+
+  if (__atomic_load_n (&mx->u.i.state, __ATOMIC_ACQUIRE) != SEM_NONE)
+    return 1;
+
+  while (__atomic_exchange_n (&busy, 1, __ATOMIC_ACQUIRE))
+    __gthread_yield ();
+  int state = mx->u.i.state;
+  if (state == SEM_NONE)
+    {
+      state = init_semaphore (&mx->u.i.sem);
+      __atomic_store_n (&mx->u.i.state, state, __ATOMIC_RELEASE);
+    }
+  __atomic_store_n (&busy, 0, __ATOMIC_RELEASE);
+  return state != SEM_NONE;
+}
+
 int
 __gthread_mutex_destroy (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *) __mutex;
 
-  if (!mx->u.i.initialized)
+  if (mx->u.i.state == SEM_NONE)
     return EINVAL;
   if (mx->u.i.acquired)
     return EBUSY;
-  FreeSemaphorePPC (&mx->u.i.sem);
-  mx->u.i.initialized = 0;
+  free_semaphore (&mx->u.i.sem, mx->u.i.state);
+  mx->u.i.state = SEM_NONE;
   return 0;
 }
 
@@ -378,14 +500,12 @@ __gthread_mutex_init (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  /* WarpOS requires zeroed input and allocates a private reserve.  The
-     SDK's noexcept std::mutex constructor ignores the return code, so
+  /* The SDK's noexcept std::mutex constructor ignores the return code, so
      keep failed objects away from the semaphore APIs, including free.  */
-  memset (&mx->u.i, 0, sizeof (mx->u.i));
-  if (InitSemaphorePPC (&mx->u.i.sem) != SSPPC_SUCCESS)
-    return ENOMEM;
-  mx->u.i.initialized = 1;
-  return 0;
+  mx->u.i.recursive = 0;
+  mx->u.i.acquired = 0;
+  mx->u.i.state = init_semaphore (&mx->u.i.sem);
+  return mx->u.i.state == SEM_NONE ? ENOMEM : 0;
 }
 
 int
@@ -393,7 +513,7 @@ __gthread_mutex_lock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (!mx->u.i.initialized)
+  if (!mutex_ready (mx))
     return ENOMEM;
   ObtainSemaphorePPC (&mx->u.i.sem);
   if (!mx->u.i.recursive && mx->u.i.acquired)
@@ -411,7 +531,7 @@ __gthread_mutex_trylock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (!mx->u.i.initialized)
+  if (!mutex_ready (mx))
     return ENOMEM;
   if (AttemptSemaphorePPC (&mx->u.i.sem))
     {
@@ -431,7 +551,7 @@ __gthread_mutex_unlock (__gthread_mutex_t *__mutex)
 {
   __internal_gthread_mutex_t *mx = (__internal_gthread_mutex_t *)__mutex;
 
-  if (!mx->u.i.initialized)
+  if (mx->u.i.state == SEM_NONE)
     return ENOMEM;
   mx->u.i.acquired--;
   ReleaseSemaphorePPC (&mx->u.i.sem);
@@ -530,7 +650,7 @@ __gthread_mutex_timedlock (__gthread_mutex_t *__mutex,
 
   if (__mutex == NULL || abs_timeout == NULL)
     return EINVAL;
-  if (!mx->u.i.initialized)
+  if (!mutex_ready (mx))
     return ENOMEM;
 
   for (;;)
@@ -581,21 +701,22 @@ static __gthread_once_t threadstore_once = __GTHREAD_ONCE_INIT;
 
 /**
  * Allocate data structure for a new thread and prepare it with
- * a new id.
+ * a new id.  The thread that creates another one can end first, so the
+ * memory must not belong to it.
  */
 static threadentry_t *__gthread_new_threadentry (void)
 {
   threadentry_t *thr;
   int thr_id;
 
-  if (!(thr = (threadentry_t *)AllocVecPPC (sizeof (*thr), MEMF_CLEAR, 0L)))
+  if (!(thr = (threadentry_t *)alloc_shared (sizeof (*thr))))
     return NULL;
 
   ObtainSemaphorePPC (&threadstore->sem);
   if (threadstore->next_thread_id > INT_MAX)
     {
       ReleaseSemaphorePPC (&threadstore->sem);
-      FreeVecPPC (thr);
+      free_shared (thr, sizeof (*thr));
       return NULL;
     }
   thr_id = threadstore->next_thread_id++;
@@ -627,6 +748,9 @@ static void init_threadstore (void)
 {
   threadentry_t *thr;
 
+  __gthread_once (&shared_once, init_shared);
+  if (!shared_pool)
+    return;
   if (!(threadstore = (threadstore_t *)AllocVecPPC (sizeof(*threadstore), MEMF_CLEAR, 0L)))
     return;
   if (InitSemaphorePPC (&threadstore->sem) != SSPPC_SUCCESS)
@@ -634,13 +758,16 @@ static void init_threadstore (void)
   /* A default-constructed std::thread::id has native handle zero.  */
   threadstore->next_thread_id = 1;
 
-  /* Create thread structure for this thread (aka root thread) */
-  if (!(thr = __gthread_new_threadentry ()))
+  /* Create thread structure for this thread (aka root thread).  It stays
+     until the program ends, so it must not keep a puddle of the shared
+     pool.  */
+  if (!(thr = (threadentry_t *)AllocVecPPC (sizeof (*thr), MEMF_CLEAR, 0L)))
     {
       FreeSemaphorePPC (&threadstore->sem);
       goto bailout;
     }
   alloc_cond_signal (thr);
+  thr->id = threadstore->next_thread_id++;
   thr->process = FindTaskPPC(NULL);
 
   threadstore->threads = thr;
@@ -678,7 +805,7 @@ destroy_thread_keys (struct TaskPPC *task)
 	  *link = entry->next;
 	  const void *data = entry->data;
 	  void (*destroy) (void *) = keystore->keys[i].destroy;
-	  FreePooledPPC (keystore->keyentry_pool, entry, sizeof (*entry));
+	  free_shared (entry, sizeof (*entry));
 	  if (pass < destructor_iterations && data && destroy)
 	    {
 	      ReleaseSemaphorePPC (&keystore->sem);
@@ -701,7 +828,7 @@ remove_threadentry (threadentry_t *thr)
   while (*link != thr)
     link = &(*link)->next;
   *link = thr->next;
-  FreeVecPPC (thr);
+  free_shared (thr, sizeof (*thr));
 }
 
 static int
@@ -738,7 +865,11 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
   /* Initialize our private threadstore, but only once */
   __gthread_once (&threadstore_once, init_threadstore);
 
-  if (!threadstore)
+  /* The first thread is about to start.  What the threads share must belong
+     to the task that is here now, so do not leave it to them.  */
+  __gthread_once (&keystore_once, init_keystore);
+
+  if (!threadstore || !keystore)
     return ENOMEM;
 
   if (!(threadentry = __gthread_new_threadentry ()))
@@ -756,7 +887,7 @@ __gthread_create (__gthread_t *thread, void *(*func) (void*), void *args)
   threadentry->process = CreateTaskPPC (tags);
   if (!threadentry->process)
     {
-      FreeVecPPC (threadentry);
+      free_shared (threadentry, sizeof (*threadentry));
       return EAGAIN;
     }
 
@@ -991,9 +1122,12 @@ __gthread_objc_thread_get_data (void)
 int
 __gthread_yield (void)
 {
-  struct TaskPPC* thisTask = FindTaskPPC(NULL);
-  SetTaskPriPPC(thisTask, thisTask->tp_Task.tc_Node.ln_Pri); //reschedule
-
+  /* WarpOS has no call that only gives up the processor.  SetTaskPriPPC on
+     the running task makes the scheduler look again, but a ready task of
+     the same priority still waits until the time slice is used up, unless
+     it is atomic.  A loop around that keeps the processor busy, so sleep
+     for 1 ms.  */
+  WaitTime (0, 1000);
   return 0;
 }
 /******************************************************************************/

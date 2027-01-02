@@ -177,6 +177,7 @@ extern reg_class_t default_ira_change_pseudo_allocno_class (int, reg_class_t,
 extern int default_ira_callee_saved_register_cost_scale (int);
 extern bool default_lra_p (void);
 extern int default_register_priority (int);
+extern poly_int64 default_spill_slot_size (poly_int64);
 extern bool default_register_usage_leveling_p (void);
 extern bool default_different_addr_displacement_p (void);
 extern reg_class_t default_secondary_reload (bool, rtx, reg_class_t,

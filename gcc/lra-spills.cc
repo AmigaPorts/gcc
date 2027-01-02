@@ -146,8 +146,8 @@ assign_mem_slot (int i)
   x = slots[slot_num].mem;
   if (!x)
     {
-      x = assign_stack_local (BLKmode, slots[slot_num].size,
-			      slots[slot_num].align);
+      poly_int64 size = targetm.spill_slot_size (slots[slot_num].size);
+      x = assign_stack_local (BLKmode, size, slots[slot_num].align);
       slots[slot_num].mem = x;
     }
 

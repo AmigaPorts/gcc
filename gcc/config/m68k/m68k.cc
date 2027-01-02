@@ -516,8 +516,12 @@ TARGET_GNU_ATTRIBUTES (m68k_attribute_table,
 #undef TARGET_DOCUMENTATION_NAME
 #define TARGET_DOCUMENTATION_NAME "m68k"
 
+static poly_int64 m68k_spill_slot_size (poly_int64);
 static void m68k_analyze_ipa_call_saves (cgraph_node *);
 static unsigned m68k_ipa_call_save_cost (unsigned, unsigned, unsigned);
+
+#undef TARGET_SPILL_SLOT_SIZE
+#define TARGET_SPILL_SLOT_SIZE m68k_spill_slot_size
 
 #undef TARGET_ANALYZE_IPA_CALL_SAVES
 #define TARGET_ANALYZE_IPA_CALL_SAVES m68k_analyze_ipa_call_saves
@@ -911,6 +915,8 @@ m68k_option_override (void)
   if (m68k_tune == u68040 || m68k_tune == u68060)
     SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 			 param_lra_inherit_word_subregs, 0);
+
+  m68k_note_reg_options ();
 
   m68k_optimization_defaults ();
 
@@ -1705,6 +1711,9 @@ m68k_stmt_libcall_p (gimple *stmt)
 static void
 m68k_analyze_ipa_call_saves (cgraph_node *node)
 {
+  /* With -flto this sees every function before it is streamed.  */
+  m68k_note_stack_args (node->decl);
+
   if (TARGET_COLDFIRE || !m68k_ipa_callback_saves
       || m68k_get_function_kind (node->decl) != m68k_fk_normal_function)
     return;
@@ -6666,6 +6675,11 @@ output_andsi3 (rtx *operands)
   if (!side_effects_p (operands[0]))
     flags_operand1 = operands[0];
   flags_valid = FLAGS_VALID_YES;
+  /* 12 clocks for 16, in the same 6 bytes; the swap sets the flags for the
+     long.  */
+  if (TUNE_68000_10 && !TARGET_COLDFIRE && DATA_REG_P (operands[0])
+      && CONST_INT_P (operands[2]) && INTVAL (operands[2]) == 0xffff)
+    return "swap %0\;clr%.w %0\;swap %0";
   return "and%.l %2,%0";
 }
 
@@ -6771,14 +6785,25 @@ output_sibcall (rtx x)
    function, as with -mpcrel on the 68000: there are no GOT entries.  */
 
 static bool
-m68k_can_output_mi_thunk (const_tree, HOST_WIDE_INT, HOST_WIDE_INT,
+m68k_can_output_mi_thunk (const_tree thunk, HOST_WIDE_INT, HOST_WIDE_INT,
 			  const_tree function)
 {
   const_tree fntype = TREE_TYPE (function);
   rtx target = XEXP (DECL_RTL (const_cast<tree> (function)), 0);
-  return (!m68k_fntype_regparm_p (fntype)
-	  && !lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype))
-	  && (!TARGET_AMIGA || sibcall_operand (target, VOIDmode)));
+  if (m68k_fntype_regparm_p (fntype)
+      || lookup_attribute ("saveallregs", TYPE_ATTRIBUTES (fntype))
+      || (TARGET_AMIGA && !sibcall_operand (target, VOIDmode)))
+    return false;
+
+  /* The thunk expects "this" on the stack.  FUNCTION can become local later,
+     or be cloned for local callers together with its thunks.  Once THUNK is
+     written, its callers see it as a function of its own.  */
+  m68k_keep_stack_args (const_cast<tree> (thunk));
+  m68k_keep_stack_args (const_cast<tree> (function));
+  /* FUNCTION can be an alias, and m68k_local_regparm_p asks its target.  */
+  if (cgraph_node *node = cgraph_node::get (function))
+    m68k_keep_stack_args (node->ultimate_alias_target ()->decl);
+  return true;
 }
 
 static void
@@ -8726,6 +8751,22 @@ static bool
 m68k_use_lra_p ()
 {
   return m68k_lra_p;
+}
+
+/* Implement TARGET_SPILL_SLOT_SIZE.  A slot for a long is only aligned to 16
+   bits unless -malign-int is used and the stack allows for more, whatever the
+   preferred alignment of the stack.  A smaller slot in front of it would put
+   it at an address that is not a multiple of 4, which costs time on a 32-bit
+   bus.  */
+
+static poly_int64
+m68k_spill_slot_size (poly_int64 size)
+{
+  if (known_lt (size, UNITS_PER_WORD)
+      && MIN (spill_slot_alignment (word_mode),
+	      MAX_SUPPORTED_STACK_ALIGNMENT) < BITS_PER_WORD)
+    return UNITS_PER_WORD;
+  return size;
 }
 
 

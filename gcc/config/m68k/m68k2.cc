@@ -36,6 +36,7 @@
 #include "attribs.h"
 #include "rtl.h"
 #include "df.h"
+#include "cgraph.h"
 #include "alias.h"
 #include "fold-const.h"
 #include "gimple.h"
@@ -107,8 +108,12 @@ struct m68k_args
 			      arg types on a prototype/definition spelling
 			      mismatch.  */
   tree fntype; /* initial function type */
+  bool local; /* registers by m68k_local_regparm_p */
+  const_tree local_param; /* If LOCAL, the current argument in the argument
+			     types of the function itself.  */
   bool incoming; /* the current function's own parameters, not a call */
   bool sas; /* assign registers as -msasregparm does */
+  bool no_fp_regs; /* FP arguments go on the stack */
   const char *helper_regs; /* for a libcall with arguments in registers, the
 			      first register of each, such as "d0d2"; or null */
   /* For each hard register an argument starts in: the index of that
@@ -273,6 +278,9 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
   cum->regs_already_used = 0;
   cum->arg_num = 0;
   cum->sas = false;
+  cum->no_fp_regs = false;
+  cum->local = false;
+  cum->local_param = NULL_TREE;
   cum->helper_regs = nullptr;
   for (int i = 0; i < FIRST_PSEUDO_REGISTER; i++)
     cum->reg_arg[i] = -1;
@@ -330,6 +338,121 @@ m68k_init_arg_regs (struct m68k_args *cum, const_tree fntype)
 #endif
 }
 
+/* The attribute that m68k_keep_stack_args gives a function.  The space keeps
+   it apart from those that a program can use.  */
+#define STACK_ARGS_ATTR "m68k stack args"
+
+/* What m68k_no_arg_regs_p says for the command line alone.  */
+static bool m68k_no_arg_regs_option;
+
+/* Return true if one of the registers that m68k_local_regparm_p would use for
+   arguments isn't free for that: -ffixed-REG or a global register variable
+   takes it, or -fcall-saved-REG makes a function restore it, which would
+   overwrite the argument of a sibcall.  */
+
+static bool
+m68k_no_arg_regs_p (void)
+{
+  for (int regno : { D0_REG, D0_REG + 1, A0_REG, A1_REG })
+    if (fixed_regs[regno] || !call_used_regs[regno])
+      return true;
+  return false;
+}
+
+/* Remember what the options say about the registers, before there are any
+   global register variables.  */
+
+void
+m68k_note_reg_options (void)
+{
+  m68k_no_arg_regs_option = m68k_no_arg_regs_p ();
+}
+
+/* Keep the arguments of DECL on the stack, even if it is a local function.  */
+
+void
+m68k_keep_stack_args (tree decl)
+{
+  if (!lookup_attribute (STACK_ARGS_ATTR, DECL_ATTRIBUTES (decl)))
+    DECL_ATTRIBUTES (decl) = tree_cons (get_identifier (STACK_ARGS_ATTR),
+					NULL_TREE, DECL_ATTRIBUTES (decl));
+}
+
+/* Remember on DECL, where it is defined, whether its arguments have to stay on
+   the stack because of the registers.  During link-time optimization
+   FIXED_REGS can't tell: a partition only has the global register variables
+   that its own functions use, and only once it has compiled the first of
+   them, so that a caller and the function could get different answers.  */
+
+void
+m68k_note_stack_args (tree decl)
+{
+  if (!in_lto_p && m68k_no_arg_regs_p ())
+    m68k_keep_stack_args (decl);
+}
+
+/* Return true if DECL is a function that only this translation unit calls,
+   and only directly, so that it can take its arguments in registers without
+   an attribute or option for that.  The caller and the function must get the
+   same answer, so look at the options of the function only.  */
+
+static bool
+m68k_local_regparm_p (tree decl)
+{
+  if (!decl || TREE_CODE (decl) != FUNCTION_DECL)
+    return false;
+  cgraph_node *node = cgraph_node::get (decl);
+  if (!node)
+    return false;
+  node = node->function_symbol ();
+  if (!node->local
+      || !node->can_change_signature
+      || !opt_for_fn (node->decl, optimize)
+      || !opt_for_fn (node->decl, m68k_local_regparm)
+      || profile_flag)
+    return false;
+
+  /* The prologue can need d0 for the stack limit then.  */
+  if (M68K_OFFSETS_MUST_BE_WITHIN_SECTIONS_P && opt_fstack_limit_symbol_arg)
+    return false;
+
+  /* A sibcall needs a0 or a1 for the address of the function then, and with
+     arguments in both of them, a musttail call would be an error.  */
+  if (m68k_symbolic_jump == NULL)
+    return false;
+
+  /* All global register variables are known before the first function is
+     compiled, except during link-time optimization, where the functions have
+     the attribute.  */
+  if (m68k_no_arg_regs_option
+      || (!in_lto_p && m68k_no_arg_regs_p ())
+      || lookup_attribute (STACK_ARGS_ATTR, DECL_ATTRIBUTES (node->decl)))
+    return false;
+
+  /* An explicit regparm (0) keeps the arguments on the stack, too.  */
+  tree fntype = TREE_TYPE (node->decl);
+  return (prototype_p (fntype)
+	  && !stdarg_p (fntype)
+	  && !DECL_STATIC_CHAIN (node->decl)
+	  && !m68k_explicit_regs_p (fntype)
+	  && !lookup_attribute ("regparm", TYPE_ATTRIBUTES (fntype))
+	  && !lookup_attribute ("stkparm", TYPE_ATTRIBUTES (fntype)));
+}
+
+/* The type that is passed for an argument of type TYPE, as in assign_parms:
+   a pointer for a C++ class that is passed by reference, and the first
+   field of a transparent union.  */
+
+static const_tree
+m68k_passed_type (const_tree type)
+{
+  if (TREE_ADDRESSABLE (type))
+    return build_pointer_type (const_cast<tree> (type));
+  if (RECORD_OR_UNION_TYPE_P (type) && TYPE_TRANSPARENT_AGGR (type))
+    return TREE_TYPE (first_field (type));
+  return type;
+}
+
 /* Initialize a variable CUM of type CUMULATIVE_ARGS
  for a call to a function whose data type is FNTYPE.
  For a library call, FNTYPE is 0.  */
@@ -351,7 +474,24 @@ m68k_init_cumulative_args (CUMULATIVE_ARGS *cump, tree fntype, tree decl,
   if (decl && fndecl_built_in_p (decl) && !m68k_explicit_regs_p (fntype))
     fntype = NULL;
 
-  m68k_init_arg_regs (cum, fntype);
+  /* The type of the call can have other attributes and other types for the
+     arguments than that of the function, for example if one of them has a
+     transparent union, or after a cast.  So can the PARM_DECLs.  Both sides
+     must get the same registers, so take them from the type of the function
+     only; see m68k_local_function_arg.  */
+  tree local_type = NULL_TREE;
+  if (fntype && m68k_local_regparm_p (decl))
+    local_type = TREE_TYPE (cgraph_node::get (decl)->function_symbol ()->decl);
+  m68k_init_arg_regs (cum, local_type ? local_type : fntype);
+  if (local_type && cum->num_of_regs == 0)
+    {
+      cum->local = true;
+      cum->local_param = TYPE_ARG_TYPES (local_type);
+      cum->num_of_regs = 2;
+      /* Only fp0 and fp1 are free in a function.  With arguments in them it
+	 soon has to save another one, which takes 12 bytes on the stack.  */
+      cum->no_fp_regs = true;
+    }
   DPRINTF((stderr, "m68k_init_cumulative_args %s %d -> %d\r\n", decl ? lang_hooks.decl_printable_name (decl, 2) : "?", *cump, cum->num_of_regs));
 
   if (fntype)
@@ -441,6 +581,8 @@ void m68k_function_arg_advance (cumulative_args_t cum_v,
       cum->last_arg_reg = -1;
     }
 
+  if (cum->local_param)
+    cum->local_param = TREE_CHAIN (cum->local_param);
   if (cum->current_param_type)
     cum->current_param_type = TREE_CHAIN(cum->current_param_type);
   if (cum->current_parm_decl)
@@ -483,7 +625,7 @@ m68k_arg_regno (struct m68k_args * cum, machine_mode mode, const_tree type)
       int regbegin = -1, altregbegin = -1, len;
 
       /* FIXME: The last condition below is a workaround for a bug.  */
-      if (TARGET_68881 && FLOAT_MODE_P(mode) &&
+      if (TARGET_68881 && !cum->no_fp_regs && FLOAT_MODE_P(mode) &&
       GET_MODE_UNIT_SIZE (mode) <= 12 && (GET_MODE_CLASS (mode) != MODE_COMPLEX_FLOAT || mode == SCmode))
 	{
 	  regbegin = 16; /* FPx */
@@ -566,6 +708,39 @@ m68k_note_arg_reg (struct m68k_args *cum, rtx reg)
   return reg;
 }
 
+/* Return where the argument AI goes in the call or function CUM describes, for
+   a function that m68k_local_regparm_p accepts.  The type of the function says
+   which register that is; AI only has the mode in it.  */
+
+static rtx
+m68k_local_function_arg (struct m68k_args *cum, const function_arg_info &ai)
+{
+  if (ai.end_marker_p ()
+      || !cum->local_param
+      || VOID_TYPE_P (TREE_VALUE (cum->local_param)))
+    return NULL_RTX;
+
+  const_tree type = m68k_passed_type (TREE_VALUE (cum->local_param));
+  int regno = m68k_arg_regno (cum, TYPE_MODE (type), type);
+  if (regno == -1)
+    return NULL_RTX;
+  if (ai.mode != BLKmode)
+    return gen_rtx_REG (ai.mode, regno);
+
+  /* A structure without a mode of its own, for a union with one.  A type of
+     another size is an error in the program.  */
+  int size = GET_MODE_SIZE (TYPE_MODE (type));
+  if (int_size_in_bytes (ai.type) != size)
+    return NULL_RTX;
+  machine_mode mode = size < UNITS_PER_WORD ? TYPE_MODE (type) : word_mode;
+  rtvec words = rtvec_alloc (cum->last_arg_len);
+  for (int i = 0; i < cum->last_arg_len; i++)
+    RTVEC_ELT (words, i)
+      = gen_rtx_EXPR_LIST (VOIDmode, gen_rtx_REG (mode, regno + i),
+			   GEN_INT (i * UNITS_PER_WORD));
+  return gen_rtx_PARALLEL (BLKmode, words);
+}
+
 /* A C expression that controls whether a function argument is passed
  in a register, and which register. */
 
@@ -574,6 +749,9 @@ rtx m68k_function_arg (cumulative_args_t cum_v, const function_arg_info & ai)
   DPRINTF((stderr, "m68k_function_arg %p\r\n", cum_v.p));
 
   struct m68k_args *cum = *get_cumulative_args (cum_v) ? &mycum : &othercum;
+
+  if (cum->local)
+    return m68k_note_arg_reg (cum, m68k_local_function_arg (cum, ai));
 
   tree ptype = cum->current_parm_decl ? TREE_TYPE (cum->current_parm_decl)
 	       : (cum->current_param_type ? TREE_VALUE (cum->current_param_type)
@@ -678,20 +856,6 @@ m68k_asmreg_param_regno (const_tree type, int *nregs)
   int regno = TREE_INT_CST_LOW (TREE_VALUE (TREE_VALUE (asmtree)));
   *nregs = hard_regno_nregs (regno, TYPE_MODE (type));
   return regno;
-}
-
-/* The type that is passed for an argument of type TYPE, as in assign_parms:
-   a pointer for a C++ class that is passed by reference, and the first
-   field of a transparent union.  */
-
-static const_tree
-m68k_passed_type (const_tree type)
-{
-  if (TREE_ADDRESSABLE (type))
-    return build_pointer_type (const_cast<tree> (type));
-  if (RECORD_OR_UNION_TYPE_P (type) && TYPE_TRANSPARENT_AGGR (type))
-    return TREE_TYPE (first_field (type));
-  return type;
 }
 
 /* Where the next argument, of type TYPE, goes in the call CUM describes:
