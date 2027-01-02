@@ -879,6 +879,15 @@ m68k_option_override (void)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_ira_region, IRA_REGION_MIXED);
 
+#if defined(TARGET_AMIGAOS)
+  /* An access to (d16,An) takes 8 clocks more than a register for a word on
+     the 68000, and 12 for a long.  Other systems such as GNU/Linux and NetBSD
+     can have memory protection, where a page in the middle of a structure
+     can be unreadable.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       param_lim_speculative_member_loads, 1);
+#endif
+
   /* A constant block is copied inline when optimizing for size too, with
      up to 7 moves or a dbra loop (m68k_emit_movmemsi), so strcpy of a
      constant string can be a block copy.  A string of 30 characters is 8
@@ -897,6 +906,11 @@ m68k_option_override (void)
      that strcmp takes 36 bytes with the loop, and 114 without.  */
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       param_builtin_string_cmp_inline_length, 5);
+
+  /* Every CPU has (An)+, and it saves the extension word of (d16,An) or an
+     addq.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       param_place_increments, 1);
 
   /* The macro-fusion pairs only matter to the 68060's sched2, which keeps
      them together itself.  pass_dep_fusion would build RTL-SSA twice for
@@ -2764,7 +2778,26 @@ m68k_asm_final_postscan_insn (FILE *, rtx_insn *insn, rtx [], int)
 {
   enum attr_flags_valid v = get_attr_flags_valid (insn);
   if (v == FLAGS_VALID_SET)
-    return;
+    {
+      /* A cstore can overwrite what the flags describe: the operands that it
+	 compared, or if an earlier insn had set the flags, the operand of
+	 that.  */
+      rtx set = single_set (insn);
+      if (set != NULL_RTX && COMPARISON_P (SET_SRC (set)))
+	{
+	  if (flags_compare_op0 != NULL_RTX
+	      && (modified_in_p (flags_compare_op0, insn)
+		  || modified_in_p (flags_compare_op1, insn)))
+	    flags_compare_op0 = flags_compare_op1 = NULL_RTX;
+	  if (flags_operand1 != NULL_RTX
+	      && modified_in_p (flags_operand1, insn))
+	    flags_operand1 = NULL_RTX;
+	  if (flags_operand2 != NULL_RTX
+	      && modified_in_p (flags_operand2, insn))
+	    flags_operand2 = NULL_RTX;
+	}
+      return;
+    }
   /* Comparisons use FLAGS_VALID_SET, so we can be sure we need to clear these
      now.  */
   flags_compare_op0 = flags_compare_op1 = NULL_RTX;

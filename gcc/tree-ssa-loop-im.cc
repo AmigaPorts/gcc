@@ -48,6 +48,9 @@ along with GCC; see the file COPYING3.  If not see
 #include "tree-dfa.h"
 #include "tree-ssa.h"
 #include "dbgcnt.h"
+#include "stringpool.h"
+#include "attribs.h"
+#include "asan.h"
 #include "insn-codes.h"
 #include "optabs-tree.h"
 
@@ -775,15 +778,15 @@ extract_true_false_args_from_phi (basic_block dom, gphi *phi,
 /* Determine the outermost loop to that it is possible to hoist a statement
    STMT and store it to LIM_DATA (STMT)->max_loop.  To do this we determine
    the outermost loop in that the value computed by STMT is invariant.
-   If MUST_PRESERVE_EXEC is true, additionally choose such a loop that
-   we preserve the fact whether STMT is executed.  It also fills other related
+   If EXEC_LOOP is not null, STMT must not leave that loop, because it could
+   trap where it is not executed now.  It also fills other related
    information to LIM_DATA (STMT).
 
    The function returns false if STMT cannot be hoisted outside of the loop it
    is defined in, and true otherwise.  */
 
 static bool
-determine_max_movement (gimple *stmt, bool must_preserve_exec)
+determine_max_movement (gimple *stmt, class loop *exec_loop)
 {
   basic_block bb = gimple_bb (stmt);
   class loop *loop = bb->loop_father;
@@ -792,8 +795,8 @@ determine_max_movement (gimple *stmt, bool must_preserve_exec)
   tree val;
   ssa_op_iter iter;
 
-  if (must_preserve_exec)
-    level = ALWAYS_EXECUTED_IN (bb);
+  if (exec_loop)
+    level = exec_loop;
   else
     level = superloop_at_depth (loop, 1);
   lim_data->max_loop = get_coldest_out_loop (level, loop, bb);
@@ -1105,6 +1108,212 @@ rewrite_bittest (gimple_stmt_iterator *bsi)
   return stmt;
 }
 
+/* The accesses in a loop, or in a loop nested in it, to a member of the
+   structure that an SSA name points to, by the name and the number of the
+   loop.  Only those that every iteration of the loop does are here.  */
+
+struct always_accessed
+{
+  tree type;
+  /* The alignment that the access expects of the structure.  */
+  unsigned int align;
+  /* Where the access ends, in bits from the start of the structure.  */
+  HOST_WIDE_INT end;
+  /* The outermost loop where every iteration does such an access.  */
+  class loop *loop;
+};
+typedef pair_hash<nofree_ptr_hash<tree_node>, int_hash<int, -1, -2> >
+  always_accessed_hash;
+static hash_map<always_accessed_hash, vec<always_accessed> >
+  *always_accessed_structs;
+
+/* If REF is a member of the structure that an SSA name points to, return
+   the name, and set *TYPE to the type of the structure, *ALIGN to the
+   alignment that REF expects of it and *END to the end of REF in bits from
+   its start.  Otherwise return null.  */
+
+static tree
+pointed_to_struct (tree ref, tree *type, unsigned int *align,
+		   HOST_WIDE_INT *end)
+{
+  HOST_WIDE_INT offset, size;
+  bool reverse;
+  /* An access without a size doesn't show that there is any memory.  */
+  if (TREE_CODE (ref) != COMPONENT_REF
+      || !get_ref_base_and_extent_hwi (ref, &offset, &size, &reverse)
+      || size == 0)
+    return NULL_TREE;
+  *end = offset + size;
+  while (TREE_CODE (ref) == COMPONENT_REF && !TREE_OPERAND (ref, 2))
+    {
+      ref = TREE_OPERAND (ref, 0);
+      /* Leave unions alone.  One may be allocated with the size of the member
+	 in use; the end of the access covers that, but this is safer.  */
+      if (TREE_CODE (TREE_TYPE (ref)) != RECORD_TYPE)
+	return NULL_TREE;
+    }
+  if (TREE_CODE (ref) != MEM_REF
+      || TREE_CODE (TREE_OPERAND (ref, 0)) != SSA_NAME
+      || !integer_zerop (TREE_OPERAND (ref, 1))
+      || !COMPLETE_TYPE_P (TREE_TYPE (ref)))
+    return NULL_TREE;
+  /* The main variant can have another alignment.  */
+  *type = TYPE_MAIN_VARIANT (TREE_TYPE (ref));
+  *align = TYPE_ALIGN (TREE_TYPE (ref));
+  return TREE_OPERAND (ref, 0);
+}
+
+/* Return true if FUN has a volatile access or a volatile asm.  A volatile flag
+   can say when an interrupt, a signal or another task has stored a member of a
+   structure, so the member must not be loaded before the flag.  It is not
+   enough to look at the loops that a load leaves: in its new place it is
+   always executed, and PRE can move it on from there.  */
+
+static bool
+has_volatile_access_p (function *fun)
+{
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *stmt = gsi_stmt (gsi);
+	/* The end of the lifetime of a variable counts as volatile.  */
+	if (gimple_clobber_p (stmt))
+	  continue;
+	gasm *asm_stmt = dyn_cast <gasm *> (stmt);
+	if (gimple_has_volatile_ops (stmt)
+	    || (asm_stmt && gimple_asm_volatile_p (asm_stmt)))
+	  return true;
+      }
+  return false;
+}
+
+/* Record in ALWAYS_ACCESSED_STRUCTS that every iteration of LOOP accesses a
+   structure of TYPE that BASE points to and that has the alignment ALIGN.
+   The access is in the loop INNER and ends at END.  */
+
+static void
+record_always_accessed (tree base, tree type, unsigned int align,
+			HOST_WIDE_INT end, class loop *loop,
+			class loop *inner)
+{
+  for (class loop *l = inner; ; l = loop_outer (l))
+    {
+      vec<always_accessed> &accesses
+	= always_accessed_structs->get_or_insert ({ base, l->num });
+      /* Drop what the new access covers.  What remains for a type and an
+	 alignment ends earlier the further out its loop is, so there are not
+	 more of them than nested loops.  */
+      for (unsigned int i = 0; i < accesses.length (); )
+	{
+	  const always_accessed &access = accesses[i];
+	  if (access.type != type || access.align != align)
+	    i++;
+	  else if (access.end >= end
+		   && (access.loop == loop
+		       || flow_loop_nested_p (access.loop, loop)))
+	    /* The loops from here to LOOP have that access, too, or one that
+	       covers it.  */
+	    return;
+	  else if (access.end <= end
+		   && (access.loop == loop
+		       || flow_loop_nested_p (loop, access.loop)))
+	    accesses.unordered_remove (i);
+	  else
+	    i++;
+	}
+      accesses.safe_push ({ type, align, end, loop });
+      if (l == loop)
+	return;
+    }
+}
+
+/* Fill ALWAYS_ACCESSED_STRUCTS.  */
+
+static void
+find_always_accessed_structs (void)
+{
+  always_accessed_structs
+    = new hash_map<always_accessed_hash, vec<always_accessed> >;
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, cfun)
+    {
+      class loop *loop = ALWAYS_EXECUTED_IN (bb);
+      if (!loop)
+	continue;
+      for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	   gsi_next (&gsi))
+	{
+	  gimple *stmt = gsi_stmt (gsi);
+	  if (nonpure_call_p (stmt))
+	    break;
+	  /* The start or end of a lifetime doesn't access the memory.  */
+	  if (!gimple_assign_single_p (stmt)
+	      || !gimple_vuse (stmt)
+	      || gimple_clobber_p (stmt))
+	    continue;
+	  for (tree ref : { gimple_assign_lhs (stmt),
+			    gimple_assign_rhs1 (stmt) })
+	    {
+	      tree type;
+	      unsigned int align;
+	      HOST_WIDE_INT end;
+	      tree base = pointed_to_struct (ref, &type, &align, &end);
+	      if (base)
+		record_always_accessed (base, type, align, end, loop,
+					bb->loop_father);
+	    }
+	}
+    }
+}
+
+/* STMT may not be executed in every iteration.  If it only loads a member of
+   a structure, return the outermost loop where every iteration accesses the
+   same structure at or behind the end of that member, so that the load can't
+   trap before it or before a loop between the two.  An access in front of the
+   member is not enough: the structure can be allocated with the size of an
+   older version that doesn't have the member.  Otherwise return null.  */
+
+static class loop *
+nontrapping_load_loop (gimple *stmt)
+{
+  if (!always_accessed_structs || !gimple_assign_load_p (stmt))
+    return NULL;
+  /* A load of a signaling NaN can trap, and in a transaction it can conflict
+     with a store of another thread.  */
+  tree rhs = gimple_assign_rhs1 (stmt);
+  if (HONOR_SNANS (TREE_TYPE (rhs)) || gimple_in_transaction (stmt))
+    return NULL;
+  tree type;
+  unsigned int align;
+  HOST_WIDE_INT end;
+  tree base = pointed_to_struct (rhs, &type, &align, &end);
+  if (!base)
+    return NULL;
+  /* The load of a bit-field can read all of the aligned unit that it is in,
+     see bit_field_mode_iterator.  */
+  if (DECL_BIT_FIELD_TYPE (TREE_OPERAND (rhs, 1)))
+    end = ROUND_UP (end, MAX (BIGGEST_ALIGNMENT, BITS_PER_WORD));
+  /* STMT may leave only some of the loops.  An access outside of its own loop
+     could then be before its new place, with a call in between that frees the
+     structure.  One in the loop always follows it.  */
+  class loop *loop = gimple_bb (stmt)->loop_father;
+  vec<always_accessed> *accesses
+    = always_accessed_structs->get ({ base, loop->num });
+  if (!accesses)
+    return NULL;
+
+  class loop *outermost = NULL;
+  for (const always_accessed &access : *accesses)
+    if (access.type == type
+	&& access.align >= align
+	&& access.end >= end
+	&& (!outermost || flow_loop_nested_p (access.loop, outermost)))
+      outermost = access.loop;
+  return outermost;
+}
+
 /* Determine the outermost loops in that statements in basic block BB are
    invariant, and record them to the LIM_DATA associated with the
    statements.  */
@@ -1147,7 +1356,7 @@ compute_invariantness (basic_block bb)
 	  lim_data = init_lim_data (stmt);
 	lim_data->always_executed_in = outermost;
 
-	if (!determine_max_movement (stmt, false))
+	if (!determine_max_movement (stmt, NULL))
 	  {
 	    lim_data->max_loop = NULL;
 	    continue;
@@ -1224,10 +1433,18 @@ compute_invariantness (basic_block bb)
 	lim_data = init_lim_data (stmt);
       lim_data->always_executed_in = outermost;
 
-      if (maybe_never && pos == MOVE_PRESERVE_EXECUTION)
-	continue;
+      class loop *exec_loop = NULL;
+      if (pos == MOVE_PRESERVE_EXECUTION)
+	{
+	  exec_loop = nontrapping_load_loop (stmt);
+	  if (!maybe_never
+	      && (!exec_loop || flow_loop_nested_p (outermost, exec_loop)))
+	    exec_loop = outermost;
+	  if (!exec_loop)
+	    continue;
+	}
 
-      if (!determine_max_movement (stmt, pos == MOVE_PRESERVE_EXECUTION))
+      if (!determine_max_movement (stmt, exec_loop))
 	{
 	  lim_data->max_loop = NULL;
 	  continue;
@@ -3777,6 +3994,16 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
   /* Fills ALWAYS_EXECUTED_IN information for basic blocks.  */
   fill_always_executed_in ();
 
+  /* A load outside the loop needs a register in the whole loop, and that
+     tends to make the function larger.  The sanitizers would check a load
+     that the program doesn't do.  */
+  if (param_lim_speculative_member_loads
+      && !optimize_function_for_size_p (fun)
+      && !sanitize_flags_p (SANITIZE_THREAD | SANITIZE_ADDRESS
+			    | SANITIZE_HWADDRESS | SANITIZE_MEMTAG, fun->decl)
+      && !has_volatile_access_p (fun))
+    find_always_accessed_structs ();
+
   /* Pre-compute coldest outermost loop and nearest hotter loop of each loop.
    */
   class loop *loop;
@@ -3794,6 +4021,14 @@ loop_invariant_motion_in_fun (function *fun, bool store_motion)
      invariant and cost for computing the invariant.  */
   for (int i = 0; i < n; ++i)
     compute_invariantness (BASIC_BLOCK_FOR_FN (fun, rpo[i]));
+
+  if (always_accessed_structs)
+    {
+      for (auto entry : *always_accessed_structs)
+	entry.second.release ();
+      delete always_accessed_structs;
+      always_accessed_structs = NULL;
+    }
 
   /* Execute store motion.  Force the necessary invariants to be moved
      out of the loops as well.  */

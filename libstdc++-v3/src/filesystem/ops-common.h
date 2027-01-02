@@ -63,6 +63,11 @@
 # endif
 #endif
 
+#ifdef __WARPOS__
+// In libgloss: 1 if both names are the same file, 0 if not, -1 if not known.
+extern "C" int __samefile(const char*, const char*);
+#endif
+
 namespace std _GLIBCXX_VISIBILITY(default)
 {
 _GLIBCXX_BEGIN_NAMESPACE_VERSION
