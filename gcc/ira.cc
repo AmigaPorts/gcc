@@ -3183,12 +3183,15 @@ validate_equiv_mem (rtx_insn *start, rtx reg, rtx memref)
 
       if (find_reg_note (insn, REG_DEAD, reg))
 	{
-	  /* INSN itself can auto-increment a register in MEMREF, and a reload
-	     of that operand would do it before INSN reads MEMREF.  */
-	  for (note = REG_NOTES (insn); note; note = XEXP (note, 1))
-	    if (REG_NOTE_KIND (note) == REG_INC
-		&& reg_overlap_mentioned_p (XEXP (note, 0), memref))
-	      return valid_none;
+	  /* INSN itself can auto-increment a register in MEMREF.  If it does
+	     that in its source, a reload of that operand would do it before
+	     INSN reads MEMREF.  A store to the destination comes last.  */
+	  rtx set = single_set (insn);
+	  if (!set || side_effects_p (SET_SRC (set)))
+	    for (note = REG_NOTES (insn); note; note = XEXP (note, 1))
+	      if (REG_NOTE_KIND (note) == REG_INC
+		  && reg_overlap_mentioned_p (XEXP (note, 0), memref))
+		return valid_none;
 	  return ret;
 	}
 
