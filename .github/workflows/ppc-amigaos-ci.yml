@@ -26,11 +26,15 @@ env:
   PREFIX: ${{ github.workspace }}/prefix
   BINUTILS_REPO: https://github.com/AmigaPorts/binutils-gdb.git
   BINUTILS_REF: ${{ inputs.binutils_ref || 'amiga-2.47' }}
-  # clib2 as pinned by adtools; clib4 2.5, the first with gcc 15+ fixes.
-  CLIB2_REPO: https://github.com/sodero/clib2.git
-  CLIB2_REF: 1a42c693e03881f6f969c43ab36ce20d2569751d
+  # GCC builds SPE multilibs against both C libraries.  The clib2 pin
+  # includes the AmigaOS 4 errno fix from AmigaPorts/clib2#46.
+  CLIB2_REPO: https://github.com/AmigaPorts/clib2.git
+  CLIB2_REF: 4294e7101edc13b3f683b41d3e286e2191f384c8
+  # Keep the classic clib4 at 2.5.  The SPE build needs newer sources.
   CLIB4_REPO: https://github.com/AmigaLabs/clib4.git
   CLIB4_REF: c640af22a7eea76260ac6ab631fb01ca96870576
+  CLIB4_SPE_REPO: https://github.com/AmigaPorts/clib4.git
+  CLIB4_SPE_REF: b310ffe8c5ae6ad090bdeb2799549bade609d6ea
   SDK_VERSION: "54.16"
   SDK_URL: https://www.hyperion-entertainment.com/index.php?option=com_registration&view=download&format=raw&file=127
   # Under the amigaos thread model __gthread_cond_t is not a pthread object.
