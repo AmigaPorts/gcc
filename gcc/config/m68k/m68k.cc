@@ -4602,6 +4602,15 @@ handle_move_double (rtx operands[2],
       && reg_overlap_mentioned_p (XEXP (XEXP (operands[0], 0), 0), operands[1]))
     operands[1] = middlehalf[1] = latehalf[1];
 
+  /* If insn is effectively movd N(REG),(REG)+ then we will do the low
+     word first.  Each increment of REG also moves operand 1 on to its
+     next word, so use N(REG) for all the words.  Neither case is right
+     if REG is a scaled index.  */
+  if (optype0 == POPOP
+      && optype1 == OFFSOP
+      && reg_overlap_mentioned_p (XEXP (XEXP (operands[0], 0), 0), operands[1]))
+    middlehalf[1] = latehalf[1] = operands[1];
+
   /* For (set (reg:DI N) (mem:DI ... (reg:SI N) ...)),
      if the upper part of reg N does not appear in the MEM, arrange to
      emit the move late-half first.  Otherwise, compute the MEM address
