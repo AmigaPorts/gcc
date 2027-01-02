@@ -69,7 +69,7 @@ static struct taskmsg *GetThreadInternal(struct Task *task)
 	return msg;
 }
 
-#ifndef __ixemul
+#if !defined (__ixemul) && !defined (__newlib__)
 extern void __tls_call_destructors(int call_local);
 #endif
 
@@ -116,6 +116,11 @@ static void entryfunc(struct taskmsg *msg)
 	ix_user_cleanup(mu);
 
 	CloseLibrary(ixbase);
+#elif defined (__newlib__)
+	/* Newlib uses libstdc++'s gthread keys for thread_local objects.
+	   Run the Exec key destructors before signalling thread completion.  */
+	if (LIB_MINVER((struct Library *) EXEC_BASE_NAME, 51, 46))
+		TLSCallDestructors(&self->pr_Task);
 #else
 	__tls_call_destructors(TRUE);
 #endif
@@ -125,6 +130,30 @@ static void entryfunc(struct taskmsg *msg)
 	noderemove(&msg->node);
 #endif
 }
+
+#if defined (__newlib__) && USE_THREAD_SAFETYNET
+/* Newlib _exit calls this just before DOS Exit, which bypasses the end
+   of entryfunc.  The worker owns its taskmsg and Exec frees it on exit.
+   Leave task switching disabled after unlinking, as entryfunc does.  */
+extern void __gthr_morphos_worker_exit (void);
+
+void __gthr_morphos_worker_exit (void)
+{
+	struct Task *self = FindTask(NULL);
+	struct MinNode *node;
+
+	Forbid();
+	for (node = threadlist.mlh_Head; node->mln_Succ; node = node->mln_Succ) {
+		struct taskmsg *msg = (struct taskmsg *) ((char *) node
+					      - offsetof(struct taskmsg, node));
+		if (msg->task == self) {
+			noderemove(node);
+			return;
+		}
+	}
+	Permit();
+}
+#endif
 
 /* Must be called with signals locked and Forbid() */
 static int __gthr_morphos_join_generic (struct Task *task)
