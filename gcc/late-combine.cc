@@ -300,6 +300,19 @@ insn_combination::substitute_nondebug_use (use_info *use)
       return false;
     }
 
+  // Reject sources with a register that the target instruction increments:
+  // a reload could do the increment before it uses the source.
+  if (use_insn->has_pre_post_modify ())
+    for (def_info *def : use_insn->defs ())
+      if (def->is_pre_post_modify ()
+	  && find_access (m_def_insn->uses (), def->regno ()))
+	{
+	  if (dump_file && (dump_flags & TDF_DETAILS))
+	    fprintf (dump_file, "-- insn %d increments register %d\n",
+		     INSN_UID (use_rtl), def->regno ());
+	  return false;
+	}
+
   // Check that we can change the instruction pattern.  Leave recognition
   // of the result till later.
   insn_propagation prop (use_rtl, m_dest, m_src);
